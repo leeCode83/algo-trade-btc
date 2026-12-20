@@ -36,7 +36,7 @@ Daftar kerja (*todo list*) ini disusun berurutan dari awal hingga bot layak dija
 ## Kelompok 3: Simulator Backtest Jujur (Anti-Ilusi)
 
 - [x] **3.1 Eksekusi ketat `T+1` (anti *look-ahead bias*)**: Pastikan sinyal hanya dihitung setelah *candle* tutup dan masuk pada `open` *candle* berikutnya — **Target**: lulus *unit test* anti-intip (mengubah harga *candle* masa depan menghasilkan tepat `0` perubahan sinyal pada *candle* sebelumnya).
-- [ ] **3.2 Aturan *intra-bar* pesimistis**: Atur logika saat *Stop-Loss* dan *Take-Profit* sama-sama tersentuh dalam `1` *candle* — **Target**: `100%` kasus ambigu dicatat sebagai **SL kena duluan** (lulus minimal `5` *unit test* skenario *intra-bar*).
+- [x] **3.2 Aturan *intra-bar* pesimistis**: Atur logika saat *Stop-Loss* dan *Take-Profit* sama-sama tersentuh dalam `1` *candle* — **Target**: `100%` kasus ambigu dicatat sebagai **SL kena duluan** (lulus minimal `5` *unit test* skenario *intra-bar*).
 - [ ] **3.3 Model biaya, *funding*, *slippage*, & jeda**: Meskipun akun Standard Lighter memiliki `fee = 0.00%`, tetap masukkan beban nyata ke simulator — **Target**: `100%` posisi terbuka saat pergantian jam dipotong/ditambah `funding_rate` historis, order *taker* diberi `slippage = 0.02%–0.05%` per sisi + simulasi jeda `300 ms`.
 - [ ] **3.4 Laporan diagnostik terpisah**: Buat ringkasan otomatis hasil simulasi — **Target**: setiap *run* wajib mencetak `8` angka sekaligus: hasil kotor (`R` & `%`), total beban `funding` (`R`), total beban `slippage` (`R`), hasil bersih (`R` & `%`), jumlah trade `LONG`, jumlah trade `SHORT`, persen waktu terpakai (*exposure*), dan nilai `1R` terhadap modal.
 
