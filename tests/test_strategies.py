@@ -65,17 +65,21 @@ def test_evaluate_strategy_signal_respects_active_regime() -> None:
     assert (
         evaluate_strategy_signal(by_name["TrendPullback_Long"], row, Regime.RANGING, 100.0) is None
     )
-    # Matching regime generates Long signal with SL=96, TP=108, BE=104, reduce_only=True.
+    # Matching regime generates Long signal with SL=95, TP=115, BE=105, reduce_only=True.
     sig = evaluate_strategy_signal(by_name["TrendPullback_Long"], row, Regime.TRENDING, 100.0)
     assert sig is not None
-    assert sig.stop_loss == pytest.approx(96.0)
-    assert sig.take_profit == pytest.approx(108.0)
-    assert sig.breakeven_trigger_price == pytest.approx(104.0)
+    assert sig.stop_loss == pytest.approx(95.0)
+    assert sig.take_profit == pytest.approx(115.0)
+    assert sig.breakeven_trigger_price == pytest.approx(105.0)
     assert sig.reduce_only is True
 
 
 def test_funding_squeeze_and_mean_rev_require_confirmation() -> None:
-    by_name = {s.name: s for s in build_default_strategies()}
+    import dataclasses
+
+    by_name = {
+        s.name: dataclasses.replace(s, enabled=True) for s in build_default_strategies()
+    }
 
     rally_row = {
         "close": 105.0,

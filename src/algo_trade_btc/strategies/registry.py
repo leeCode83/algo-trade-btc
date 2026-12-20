@@ -33,6 +33,7 @@ def build_default_strategies(config_path: Path = DEFAULT_CONFIG_PATH) -> tuple[S
             breakeven_trigger_r=float(tp_cfg.get("breakeven_trigger_r", 1.0)),
             time_stop_bars=int(tp_cfg.get("time_stop_bars", 8)),
             reduce_only=True,
+            enabled=bool(tp_cfg.get("enabled", True)),
         ),
         StrategySpec(
             name="TrendPullback_Short",
@@ -44,6 +45,7 @@ def build_default_strategies(config_path: Path = DEFAULT_CONFIG_PATH) -> tuple[S
             breakeven_trigger_r=float(tp_cfg.get("breakeven_trigger_r", 1.0)),
             time_stop_bars=int(tp_cfg.get("time_stop_bars", 8)),
             reduce_only=True,
+            enabled=bool(tp_cfg.get("enabled", True)),
         ),
         StrategySpec(
             name="MeanRev_Long",
@@ -55,6 +57,7 @@ def build_default_strategies(config_path: Path = DEFAULT_CONFIG_PATH) -> tuple[S
             breakeven_trigger_r=float(mr_cfg.get("breakeven_trigger_r", 1.0)),
             time_stop_bars=int(mr_cfg.get("time_stop_bars", 6)),
             reduce_only=True,
+            enabled=bool(mr_cfg.get("enabled", True)),
         ),
         StrategySpec(
             name="MeanRev_Short",
@@ -66,6 +69,7 @@ def build_default_strategies(config_path: Path = DEFAULT_CONFIG_PATH) -> tuple[S
             breakeven_trigger_r=float(mr_cfg.get("breakeven_trigger_r", 1.0)),
             time_stop_bars=int(mr_cfg.get("time_stop_bars", 6)),
             reduce_only=True,
+            enabled=bool(mr_cfg.get("enabled", True)),
         ),
         StrategySpec(
             name="FundingSqueeze_Long",
@@ -77,6 +81,7 @@ def build_default_strategies(config_path: Path = DEFAULT_CONFIG_PATH) -> tuple[S
             breakeven_trigger_r=float(fs_cfg.get("breakeven_trigger_r", 1.0)),
             time_stop_hours=int(fs_cfg.get("time_stop_hours", 24)),
             reduce_only=True,
+            enabled=bool(fs_cfg.get("enabled", True)),
         ),
         StrategySpec(
             name="FundingSqueeze_Short",
@@ -88,6 +93,7 @@ def build_default_strategies(config_path: Path = DEFAULT_CONFIG_PATH) -> tuple[S
             breakeven_trigger_r=float(fs_cfg.get("breakeven_trigger_r", 1.0)),
             time_stop_hours=int(fs_cfg.get("time_stop_hours", 24)),
             reduce_only=True,
+            enabled=bool(fs_cfg.get("enabled", True)),
         ),
     )
 
@@ -126,7 +132,7 @@ def evaluate_strategy_signal(
     entry_price: float,
 ) -> StrategySignal | None:
     """Return a validated ``StrategySignal`` iff regime matches and entry condition holds."""
-    if active_regime != spec.allowed_regime:
+    if not spec.enabled or active_regime != spec.allowed_regime:
         return None
     if not _should_trigger(spec, row):
         return None

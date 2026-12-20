@@ -57,16 +57,19 @@ router:
 
 strategies:
   trend_pullback:
-    sl_atr_mult: 2.0
-    tp_r_multiple: 2.0
+    enabled: true
+    sl_atr_mult: 2.5
+    tp_r_multiple: 3.0
     breakeven_trigger_r: 1.0
     time_stop_bars: 8
   mean_rev:
+    enabled: false
     sl_atr_mult: 1.5
     tp_r_multiple: 1.5
     breakeven_trigger_r: 1.0
     time_stop_bars: 6
   funding_squeeze:
+    enabled: false
     sl_atr_mult: 2.0
     tp_r_multiple: 1.8
     breakeven_trigger_r: 1.0

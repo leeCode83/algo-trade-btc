@@ -24,6 +24,7 @@ class StrategySpec:
     time_stop_bars: int | None = None
     time_stop_hours: int | None = None
     reduce_only: bool = True
+    enabled: bool = True
 
     def __post_init__(self) -> None:
         if self.side not in ("LONG", "SHORT"):
