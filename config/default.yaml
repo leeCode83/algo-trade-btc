@@ -20,3 +20,4 @@ data:
   raw_dir: data/raw/binance_vision
   processed_dir: data/processed
   max_concurrency: 16
+  warmup_bars_4h: 150  # 150 x 4h = 600 hours (0 trades allowed before warmup ends)
