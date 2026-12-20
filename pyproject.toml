@@ -3,7 +3,11 @@ name = "algo-trade-btc"
 version = "0.1.0"
 description = "BTC perpetual futures algorithmic trading bot targeting Lighter"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "lighter-sdk",
+    "python-dotenv>=1.0",
+    "pyyaml>=6.0",
+]
 
 [dependency-groups]
 dev = [
