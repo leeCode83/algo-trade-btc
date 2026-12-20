@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -61,18 +61,41 @@ def _compute_rsi(close: pd.Series, period: int = 14) -> pd.Series:
 
 
 @dataclass(frozen=True)
+class Breakout4HConfig:
+    """Parameters for the secondary 4H closed-bar Donchian breakout sleeve."""
+
+    enabled: bool = True
+    lookback_bars_4h: int = 20
+    sl_atr_4h_mult: float = 2.0
+    tp_r_multiple: float = 2.5
+    max_hold_bars_1h: int = 48
+    breakeven_trigger_r: float = 1.0
+
+    def __post_init__(self) -> None:
+        if self.lookback_bars_4h < 2:
+            raise ValueError(f"lookback_bars_4h must be >= 2, got {self.lookback_bars_4h}")
+        if self.sl_atr_4h_mult <= 0 or self.tp_r_multiple <= 0:
+            raise ValueError("breakout_4h SL/TP multipliers must be > 0")
+
+
+@dataclass(frozen=True)
 class MtfStrategyConfig:
-    """Externalized parameters for the causal 4H-compass + 1H-pullback strategy."""
+    """Externalized parameters for the causal 4H-compass + 1H-pullback & 4H-breakout system."""
 
     sl_atr_mult: float = 2.5
+    sl_timeframe: Literal["1h", "4h"] = "4h"
+    sl_atr_4h_mult: float = 1.5
     tp_r_multiple: float = 3.0
     max_hold_bars_1h: int = 32
     breakeven_trigger_r: float = 1.0
     rsi_min: float = 40.0
     rsi_max: float = 60.0
     loss_cooldown_bars: int = 8
+    breakout_4h: Breakout4HConfig = field(default_factory=Breakout4HConfig)
 
     def __post_init__(self) -> None:
+        if self.sl_timeframe not in ("1h", "4h"):
+            raise ValueError(f"sl_timeframe must be '1h' or '4h', got {self.sl_timeframe!r}")
         if self.loss_cooldown_bars < 0:
             raise ValueError(
                 f"loss_cooldown_bars must be >= 0, got {self.loss_cooldown_bars}"
@@ -83,15 +106,97 @@ def load_mtf_strategy_config(config_path: Path = DEFAULT_CONFIG_PATH) -> MtfStra
     """Load ``MtfStrategyConfig`` from YAML config."""
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
     cfg = raw.get("mtf_strategy") or {}
+    bo_cfg = cfg.get("breakout_4h") or {}
+    breakout = Breakout4HConfig(
+        enabled=bool(bo_cfg.get("enabled", True)),
+        lookback_bars_4h=int(bo_cfg.get("lookback_bars_4h", 20)),
+        sl_atr_4h_mult=float(bo_cfg.get("sl_atr_4h_mult", 2.0)),
+        tp_r_multiple=float(bo_cfg.get("tp_r_multiple", 2.5)),
+        max_hold_bars_1h=int(bo_cfg.get("max_hold_bars_1h", 48)),
+        breakeven_trigger_r=float(bo_cfg.get("breakeven_trigger_r", 1.0)),
+    )
+    sl_tf_raw = str(cfg.get("sl_timeframe", "4h")).lower()
+    sl_tf: Literal["1h", "4h"] = "1h" if sl_tf_raw == "1h" else "4h"
     return MtfStrategyConfig(
         sl_atr_mult=float(cfg.get("sl_atr_mult", 2.5)),
+        sl_timeframe=sl_tf,
+        sl_atr_4h_mult=float(cfg.get("sl_atr_4h_mult", 1.5)),
         tp_r_multiple=float(cfg.get("tp_r_multiple", 3.0)),
         max_hold_bars_1h=int(cfg.get("max_hold_bars_1h", 32)),
         breakeven_trigger_r=float(cfg.get("breakeven_trigger_r", 1.0)),
         rsi_min=float(cfg.get("rsi_min", 40.0)),
         rsi_max=float(cfg.get("rsi_max", 60.0)),
         loss_cooldown_bars=int(cfg.get("loss_cooldown_bars", 8)),
+        breakout_4h=breakout,
     )
+
+
+def _resolve_mtf_entry_signal(
+    row: pd.Series,
+    *,
+    close: float,
+    e21: float,
+    atr_1h: float,
+    atr_4h: float,
+    vol_base: float,
+    rsi: float,
+    sl_timeframe: Literal["1h", "4h"],
+    sl_atr_mult: float,
+    sl_atr_4h_mult: float,
+    tp_r_multiple: float,
+    max_hold_bars_1h: int,
+    breakeven_trigger_r: float,
+    rsi_min: float,
+    rsi_max: float,
+    breakout_cfg: Breakout4HConfig,
+) -> tuple[str, float, float, int, float] | None:
+    """Resolve Priority 1 (1H TrendPullback) then Priority 2 (4H Range Breakout) causally."""
+    regime_val = str(row["active_regime"])
+    if regime_val == Regime.HIGH_VOL_CHAOS.value:
+        return None
+
+    # Priority 1: 1H pullback aligned with closed 4H TRENDING regime.
+    if (
+        regime_val == Regime.TRENDING.value
+        and float(row["volume"]) >= vol_base
+        and rsi_min <= rsi <= rsi_max
+    ):
+        up_trend = float(row["ema_20_4h"]) > float(row["ema_50_4h"]) > float(row["ema_200_4h"])
+        dn_trend = float(row["ema_20_4h"]) < float(row["ema_50_4h"]) < float(row["ema_200_4h"])
+        side: str | None = None
+        if up_trend and e21 * 0.99 <= close <= e21 * 1.003:
+            side = "LONG"
+        elif dn_trend and e21 * 0.997 <= close <= e21 * 1.01:
+            side = "SHORT"
+        if side is not None:
+            r_dist = atr_4h * sl_atr_4h_mult if sl_timeframe == "4h" else atr_1h * sl_atr_mult
+            return side, r_dist, tp_r_multiple, max_hold_bars_1h, breakeven_trigger_r
+
+    # Priority 2: Uncorrelated 4H closed-bar Donchian breakout (evaluated once per 4H close).
+    if breakout_cfg.enabled and pd.notna(row["close_time"]):
+        is_4h_close = pd.Timestamp(row["timestamp"]) == pd.Timestamp(row["close_time"])
+        hi = float(row["donchian_high_4h"])
+        lo = float(row["donchian_low_4h"])
+        c4 = float(row["close_4h"])
+        if is_4h_close and np.isfinite(hi) and np.isfinite(lo):
+            if c4 > hi and float(row["ema_20_4h"]) >= float(row["ema_50_4h"]):
+                return (
+                    "LONG",
+                    atr_4h * breakout_cfg.sl_atr_4h_mult,
+                    breakout_cfg.tp_r_multiple,
+                    breakout_cfg.max_hold_bars_1h,
+                    breakout_cfg.breakeven_trigger_r,
+                )
+            if c4 < lo and float(row["ema_20_4h"]) <= float(row["ema_50_4h"]):
+                return (
+                    "SHORT",
+                    atr_4h * breakout_cfg.sl_atr_4h_mult,
+                    breakout_cfg.tp_r_multiple,
+                    breakout_cfg.max_hold_bars_1h,
+                    breakout_cfg.breakeven_trigger_r,
+                )
+
+    return None
 
 
 def align_closed_4h_to_1h(df_1h: pd.DataFrame, df_4h_ctx: pd.DataFrame) -> pd.DataFrame:
@@ -120,19 +225,30 @@ def run_mtf_simulation(
     warmup_end: pd.Timestamp,
     cost_model: BacktestCostModel,
     sl_atr_mult: float = 2.5,
+    sl_timeframe: Literal["1h", "4h"] = "4h",
+    sl_atr_4h_mult: float = 1.5,
     tp_r_multiple: float = 3.0,
     max_hold_bars_1h: int = 32,
     breakeven_trigger_r: float = 1.0,
     rsi_min: float = 40.0,
     rsi_max: float = 60.0,
     loss_cooldown_bars: int = 8,
+    breakout_4h: Breakout4HConfig | None = None,
 ) -> tuple[list[TradeRecord], DiagnosticReport]:
-    """Run deterministic 4H-compass + 1H-pullback simulation with T+1 execution."""
+    """Run deterministic 4H-compass + 1H-pullback & 4H-breakout simulation (T+1)."""
     if loss_cooldown_bars < 0:
         raise ValueError(f"loss_cooldown_bars must be >= 0, got {loss_cooldown_bars}")
+    if sl_timeframe not in ("1h", "4h"):
+        raise ValueError(f"sl_timeframe must be '1h' or '4h', got {sl_timeframe!r}")
+    bo_cfg = breakout_4h if breakout_4h is not None else Breakout4HConfig(enabled=False)
 
     sensors_4h = compute_regime_sensors(df_4h, funding_4h)
     active_4h = apply_regime_hysteresis(classify_regime_series(sensors_4h))
+
+    # Shift Donchian extremes by 1 closed 4H bar so breakout comparisons have 0 look-ahead.
+    lb = bo_cfg.lookback_bars_4h
+    don_hi = df_4h["high"].shift(1).rolling(lb, min_periods=lb).max()
+    don_lo = df_4h["low"].shift(1).rolling(lb, min_periods=lb).min()
 
     ctx_4h = pd.DataFrame(
         {
@@ -141,6 +257,10 @@ def run_mtf_simulation(
             "ema_20_4h": sensors_4h["ema_20"].to_numpy(),
             "ema_50_4h": sensors_4h["ema_50"].to_numpy(),
             "ema_200_4h": sensors_4h["ema_200"].to_numpy(),
+            "atr_14_4h": sensors_4h["atr_14"].to_numpy(),
+            "close_4h": df_4h["close"].to_numpy(),
+            "donchian_high_4h": don_hi.to_numpy(),
+            "donchian_low_4h": don_lo.to_numpy(),
         }
     )
     merged = align_closed_4h_to_1h(df_1h, ctx_4h)
@@ -157,6 +277,7 @@ def run_mtf_simulation(
     open_entry_time: pd.Timestamp | None = None
     open_sl = open_tp = open_be = open_entry = open_ef = open_r = 0.0
     open_idx = 0
+    open_hold_bars = max_hold_bars_1h
     cooldown_until_idx = -1
 
     mask_after = merged["timestamp"] >= warmup_end
@@ -180,7 +301,7 @@ def run_mtf_simulation(
                 take_profit=open_tp,
             )
             time_stopped = False
-            if reason is None and (i + 1 - open_idx) >= max_hold_bars_1h:
+            if reason is None and (i + 1 - open_idx) >= open_hold_bars:
                 reason, raw_exit = "SL", float(nb["close"])
                 time_stopped = True
 
@@ -230,30 +351,33 @@ def run_mtf_simulation(
             continue
 
         row = merged.iloc[i]
-        if row["active_regime"] != Regime.TRENDING.value:
-            continue
-        atr = float(atr14.iloc[i])
-        if not np.isfinite(atr) or atr <= 0:
+        atr_1h = float(atr14.iloc[i])
+        atr_4h = float(row["atr_14_4h"])
+        if not np.isfinite(atr_1h) or atr_1h <= 0 or not np.isfinite(atr_4h) or atr_4h <= 0:
             continue
         vol_base = float(vol_ma.iloc[i]) if np.isfinite(vol_ma.iloc[i]) else 0.0
-        if float(row["volume"]) < vol_base:
-            continue
         rsi = float(rsi14.iloc[i])
-        if not (rsi_min <= rsi <= rsi_max):
-            continue
+        signal = _resolve_mtf_entry_signal(
+            row,
+            close=float(row["close"]),
+            e21=float(ema21.iloc[i]),
+            atr_1h=atr_1h,
+            atr_4h=atr_4h,
+            vol_base=vol_base,
+            rsi=rsi,
+            sl_timeframe=sl_timeframe,
+            sl_atr_mult=sl_atr_mult,
+            sl_atr_4h_mult=sl_atr_4h_mult,
+            tp_r_multiple=tp_r_multiple,
+            max_hold_bars_1h=max_hold_bars_1h,
+            breakeven_trigger_r=breakeven_trigger_r,
+            rsi_min=rsi_min,
+            rsi_max=rsi_max,
+            breakout_cfg=bo_cfg,
+        )
 
-        close = float(row["close"])
-        e21 = float(ema21.iloc[i])
-        up_trend = float(row["ema_20_4h"]) > float(row["ema_50_4h"]) > float(row["ema_200_4h"])
-        dn_trend = float(row["ema_20_4h"]) < float(row["ema_50_4h"]) < float(row["ema_200_4h"])
-
-        side: str | None = None
-        if up_trend and e21 * 0.99 <= close <= e21 * 1.003:
-            side = "LONG"
-        elif dn_trend and e21 * 0.997 <= close <= e21 * 1.01:
-            side = "SHORT"
-
-        if side is not None:
+        if signal is not None:
+            side, chosen_r, chosen_tp_r, chosen_hold, chosen_be_r = signal
             open_side = side
             open_entry = float(nb["open"])
             open_entry_time = nts
@@ -264,15 +388,16 @@ def run_mtf_simulation(
                 is_entry=True,
                 slippage_bps=cost_model.effective_entry_slippage_bps,
             )
-            open_r = atr * sl_atr_mult
+            open_r = chosen_r
+            open_hold_bars = chosen_hold
             if side == "LONG":
                 open_sl = open_entry - open_r
-                open_tp = open_entry + open_r * tp_r_multiple
-                open_be = open_entry + open_r * breakeven_trigger_r
+                open_tp = open_entry + open_r * chosen_tp_r
+                open_be = open_entry + open_r * chosen_be_r
             else:
                 open_sl = open_entry + open_r
-                open_tp = open_entry - open_r * tp_r_multiple
-                open_be = open_entry - open_r * breakeven_trigger_r
+                open_tp = open_entry - open_r * chosen_tp_r
+                open_be = open_entry - open_r * chosen_be_r
 
     total_hours = max(1.0, float(len(merged) - start_idx))
     report = build_diagnostic_report(
@@ -379,12 +504,15 @@ def main() -> None:
         warmup_end=warmup_end,
         cost_model=cost_model,
         sl_atr_mult=mtf_cfg.sl_atr_mult,
+        sl_timeframe=mtf_cfg.sl_timeframe,
+        sl_atr_4h_mult=mtf_cfg.sl_atr_4h_mult,
         tp_r_multiple=mtf_cfg.tp_r_multiple,
         max_hold_bars_1h=mtf_cfg.max_hold_bars_1h,
         breakeven_trigger_r=mtf_cfg.breakeven_trigger_r,
         rsi_min=mtf_cfg.rsi_min,
         rsi_max=mtf_cfg.rsi_max,
         loss_cooldown_bars=mtf_cfg.loss_cooldown_bars,
+        breakout_4h=mtf_cfg.breakout_4h,
     )
     sample = evaluate_sample_adequacy(trades)
     wf = evaluate_mtf_walk_forward(
@@ -403,11 +531,13 @@ def main() -> None:
         {
             "trial_id": tid,
             "timestamp_utc": datetime.now(UTC).isoformat(),
-            "split": "mtf_4h_compass_1h_pullback_research_80pct",
+            "split": "mtf_4h_compass_1h_pullback_plus_4h_breakout_research_80pct",
             "holdout_access_count": 0,
             "note": (
-                f"4H regime + 1H pullback (CD={mtf_cfg.loss_cooldown_bars}h, "
-                f"tp_slip={cost_model.effective_tp_slippage_bps}bps)"
+                f"4H compass + 1H pullback (SL={mtf_cfg.sl_timeframe}, "
+                f"CD={mtf_cfg.loss_cooldown_bars}h) + 4H breakout "
+                f"(enabled={mtf_cfg.breakout_4h.enabled}, "
+                f"lb={mtf_cfg.breakout_4h.lookback_bars_4h})"
             ),
             "params": {
                 "cost_model": asdict(cost_model),

@@ -6,6 +6,7 @@ import pytest
 
 from algo_trade_btc.backtest.costs import BacktestCostModel
 from algo_trade_btc.backtest.mtf_runner import (
+    Breakout4HConfig,
     align_closed_4h_to_1h,
     load_mtf_strategy_config,
     run_mtf_simulation,
@@ -82,7 +83,13 @@ def test_lapis_1_config_loads_loss_cooldown_and_tp_maker() -> None:
     cfg = load_mtf_strategy_config()
     assert cfg.loss_cooldown_bars == 8
     assert cfg.sl_atr_mult == pytest.approx(2.5)
+    assert cfg.sl_timeframe == "4h"
+    assert cfg.sl_atr_4h_mult == pytest.approx(1.5)
     assert cfg.tp_r_multiple == pytest.approx(3.0)
+    assert cfg.breakout_4h.enabled is True
+    assert cfg.breakout_4h.lookback_bars_4h == 20
+    assert cfg.breakout_4h.sl_atr_4h_mult == pytest.approx(2.0)
+    assert cfg.breakout_4h.tp_r_multiple == pytest.approx(2.5)
 
 
 def test_loss_cooldown_blocks_immediate_reentry_after_loss() -> None:
@@ -144,3 +151,60 @@ def test_tp_maker_zero_slippage_applies_only_to_tp_exits() -> None:
     tp_trades = [t for t in trades if t.gross_r >= 1.99]
     assert len(tp_trades) >= 1
     assert all(t.slippage_r == pytest.approx(0.0) for t in tp_trades)
+
+
+def test_breakout_4h_has_zero_lookahead_when_future_bars_change() -> None:
+    df_1h, funding_1h, df_4h, funding_4h, warmup_end = _make_synthetic_uptrend_pullback_data()
+    # Add a clear range then breakout across both 4H & 1H
+    cm = BacktestCostModel(
+        fee_rate_maker=0.0,
+        fee_rate_taker=0.0,
+        slippage_bps_per_side=3.0,
+        entry_slippage_bps=0.0,
+        exit_slippage_bps=3.0,
+        tp_slippage_bps=0.0,
+        taker_latency_ms=300,
+        risk_per_trade_pct=0.005,
+        initial_capital=1000.0,
+    )
+    bo_cfg = Breakout4HConfig(
+        enabled=True,
+        lookback_bars_4h=20,
+        sl_atr_4h_mult=2.0,
+        tp_r_multiple=2.5,
+        max_hold_bars_1h=48,
+        breakeven_trigger_r=1.0,
+    )
+    tr_orig, _ = run_mtf_simulation(
+        df_1h,
+        funding_1h,
+        df_4h,
+        funding_4h,
+        warmup_end=warmup_end,
+        cost_model=cm,
+        sl_timeframe="4h",
+        sl_atr_4h_mult=1.5,
+        breakout_4h=bo_cfg,
+    )
+    assert len(tr_orig) >= 1
+
+    cutoff = df_4h["timestamp"].iloc[220]
+    df_1h_mut = df_1h.copy()
+    df_4h_mut = df_4h.copy()
+    df_1h_mut.loc[df_1h_mut["timestamp"] >= cutoff, ["open", "high", "low", "close"]] *= 2.0
+    df_4h_mut.loc[df_4h_mut["timestamp"] >= cutoff, ["open", "high", "low", "close"]] *= 2.0
+
+    tr_mut, _ = run_mtf_simulation(
+        df_1h_mut,
+        funding_1h,
+        df_4h_mut,
+        funding_4h,
+        warmup_end=warmup_end,
+        cost_model=cm,
+        sl_timeframe="4h",
+        sl_atr_4h_mult=1.5,
+        breakout_4h=bo_cfg,
+    )
+    before_orig = [t for t in tr_orig if t.exit_time < cutoff]
+    before_mut = [t for t in tr_mut if t.exit_time < cutoff]
+    assert before_orig == before_mut
