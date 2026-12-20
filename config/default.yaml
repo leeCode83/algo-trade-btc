@@ -39,3 +39,35 @@ backtest:
   taker_latency_ms: 300            # Lighter Standard taker/cancel latency
   risk_per_trade_pct: 0.005        # 0.5% initial 1R against capital
   initial_capital: 1000.0
+
+router:
+  atr_period: 14
+  atr_baseline_window: 50
+  adx_period: 14
+  chop_period: 14
+  funding_percentile_days: 180
+  chaos_atr_zscore: 2.0
+  chaos_atr_ratio: 1.5
+  funding_low_pct: 0.10
+  funding_high_pct: 0.90
+  adx_trending_min: 25.0
+  adx_ranging_max: 20.0
+  chop_ranging_min: 61.8
+  hysteresis_bars: 3
+
+strategies:
+  trend_pullback:
+    sl_atr_mult: 2.0
+    tp_r_multiple: 2.0
+    breakeven_trigger_r: 1.0
+    time_stop_bars: 8
+  mean_rev:
+    sl_atr_mult: 1.5
+    tp_r_multiple: 1.5
+    breakeven_trigger_r: 1.0
+    time_stop_bars: 6
+  funding_squeeze:
+    sl_atr_mult: 2.0
+    tp_r_multiple: 1.8
+    breakeven_trigger_r: 1.0
+    time_stop_hours: 24
