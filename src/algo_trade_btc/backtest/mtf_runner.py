@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
+import yaml
 
 from algo_trade_btc.backtest.costs import (
+    DEFAULT_CONFIG_PATH,
     BacktestCostModel,
     apply_taker_slippage,
     load_cost_model,
@@ -21,6 +24,7 @@ from algo_trade_btc.backtest.metrics import (
     build_diagnostic_report,
     format_diagnostic_report,
 )
+from algo_trade_btc.backtest.monte_carlo import run_monte_carlo_dd95
 from algo_trade_btc.backtest.sample_check import (
     DEFAULT_EXPERIMENT_LOG,
     DEFAULT_PROCESSED_DIR,
@@ -56,6 +60,40 @@ def _compute_rsi(close: pd.Series, period: int = 14) -> pd.Series:
     return (100.0 - 100.0 / (1.0 + rs)).fillna(50.0)
 
 
+@dataclass(frozen=True)
+class MtfStrategyConfig:
+    """Externalized parameters for the causal 4H-compass + 1H-pullback strategy."""
+
+    sl_atr_mult: float = 2.5
+    tp_r_multiple: float = 3.0
+    max_hold_bars_1h: int = 32
+    breakeven_trigger_r: float = 1.0
+    rsi_min: float = 40.0
+    rsi_max: float = 60.0
+    loss_cooldown_bars: int = 8
+
+    def __post_init__(self) -> None:
+        if self.loss_cooldown_bars < 0:
+            raise ValueError(
+                f"loss_cooldown_bars must be >= 0, got {self.loss_cooldown_bars}"
+            )
+
+
+def load_mtf_strategy_config(config_path: Path = DEFAULT_CONFIG_PATH) -> MtfStrategyConfig:
+    """Load ``MtfStrategyConfig`` from YAML config."""
+    raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    cfg = raw.get("mtf_strategy") or {}
+    return MtfStrategyConfig(
+        sl_atr_mult=float(cfg.get("sl_atr_mult", 2.5)),
+        tp_r_multiple=float(cfg.get("tp_r_multiple", 3.0)),
+        max_hold_bars_1h=int(cfg.get("max_hold_bars_1h", 32)),
+        breakeven_trigger_r=float(cfg.get("breakeven_trigger_r", 1.0)),
+        rsi_min=float(cfg.get("rsi_min", 40.0)),
+        rsi_max=float(cfg.get("rsi_max", 60.0)),
+        loss_cooldown_bars=int(cfg.get("loss_cooldown_bars", 8)),
+    )
+
+
 def align_closed_4h_to_1h(df_1h: pd.DataFrame, df_4h_ctx: pd.DataFrame) -> pd.DataFrame:
     """Attach the latest *closed* 4H regime row to each 1H bar (0 look-ahead).
 
@@ -87,8 +125,12 @@ def run_mtf_simulation(
     breakeven_trigger_r: float = 1.0,
     rsi_min: float = 40.0,
     rsi_max: float = 60.0,
+    loss_cooldown_bars: int = 8,
 ) -> tuple[list[TradeRecord], DiagnosticReport]:
     """Run deterministic 4H-compass + 1H-pullback simulation with T+1 execution."""
+    if loss_cooldown_bars < 0:
+        raise ValueError(f"loss_cooldown_bars must be >= 0, got {loss_cooldown_bars}")
+
     sensors_4h = compute_regime_sensors(df_4h, funding_4h)
     active_4h = apply_regime_hysteresis(classify_regime_series(sensors_4h))
 
@@ -115,6 +157,7 @@ def run_mtf_simulation(
     open_entry_time: pd.Timestamp | None = None
     open_sl = open_tp = open_be = open_entry = open_ef = open_r = 0.0
     open_idx = 0
+    cooldown_until_idx = -1
 
     mask_after = merged["timestamp"] >= warmup_end
     if not bool(mask_after.any()):
@@ -136,21 +179,30 @@ def run_mtf_simulation(
                 stop_loss=open_sl,
                 take_profit=open_tp,
             )
+            time_stopped = False
             if reason is None and (i + 1 - open_idx) >= max_hold_bars_1h:
                 reason, raw_exit = "SL", float(nb["close"])
+                time_stopped = True
 
             if reason is not None and raw_exit is not None:
+                # Maker Limit reduceOnly TP orders pay tp_slippage_bps; SL/time-stop pay taker.
+                exit_slip_bps = (
+                    cost_model.effective_tp_slippage_bps
+                    if (reason == "TP" and not time_stopped)
+                    else cost_model.effective_exit_slippage_bps
+                )
                 ef = apply_taker_slippage(
                     raw_exit,
                     side=open_side,  # type: ignore[arg-type]
                     is_entry=False,
-                    slippage_bps=cost_model.effective_exit_slippage_bps,
+                    slippage_bps=exit_slip_bps,
                 )
                 direction = 1.0 if open_side == "LONG" else -1.0
                 gross_r = direction * (raw_exit - open_entry) / open_r
                 slip_r = -(abs(open_ef - open_entry) + abs(ef - raw_exit)) / open_r
                 fund_sum = float(funding_arr[open_idx + 1 : i + 2].sum())
                 fund_r = -direction * fund_sum * (open_entry / open_r)
+                net_r = gross_r + fund_r + slip_r
                 trades.append(
                     TradeRecord(
                         side=open_side,  # type: ignore[arg-type]
@@ -159,9 +211,12 @@ def run_mtf_simulation(
                         gross_r=gross_r,
                         funding_r=fund_r,
                         slippage_r=slip_r,
-                        net_r=gross_r + fund_r + slip_r,
+                        net_r=net_r,
                     )
                 )
+                # Prevent immediate whipsaw re-entry into an unstable move after a loss.
+                if net_r < 0.0 and loss_cooldown_bars > 0:
+                    cooldown_until_idx = (i + 1) + loss_cooldown_bars
                 open_side = None
                 open_entry_time = None
             else:
@@ -169,6 +224,9 @@ def run_mtf_simulation(
                     open_sl = max(open_sl, open_entry)
                 elif open_side == "SHORT" and float(nb["low"]) <= open_be:
                     open_sl = min(open_sl, open_entry)
+            continue
+
+        if i < cooldown_until_idx:
             continue
 
         row = merged.iloc[i]
@@ -301,22 +359,43 @@ def evaluate_mtf_walk_forward(
         "val_aggregate": vm,
         "targets": targets,
         "passed": all(targets.values()),
+        "oos_net_rs": [t.net_r for t in val_trades],
     }
 
 
 def main() -> None:
-    """Run causal MTF 4H+1H simulation and log trial to experiments/log.jsonl."""
+    """Run causal MTF simulation (6.1–6.3) and log trial to experiments/log.jsonl."""
     df_4h, funding_4h, _ = load_research_4h_dataset()
     df_1h, funding_1h, warmup_end = load_research_1h_dataset()
     split_cfg = load_split_config()
     cost_model = load_cost_model()
+    mtf_cfg = load_mtf_strategy_config()
 
     trades, diag = run_mtf_simulation(
-        df_1h, funding_1h, df_4h, funding_4h, warmup_end=warmup_end, cost_model=cost_model
+        df_1h,
+        funding_1h,
+        df_4h,
+        funding_4h,
+        warmup_end=warmup_end,
+        cost_model=cost_model,
+        sl_atr_mult=mtf_cfg.sl_atr_mult,
+        tp_r_multiple=mtf_cfg.tp_r_multiple,
+        max_hold_bars_1h=mtf_cfg.max_hold_bars_1h,
+        breakeven_trigger_r=mtf_cfg.breakeven_trigger_r,
+        rsi_min=mtf_cfg.rsi_min,
+        rsi_max=mtf_cfg.rsi_max,
+        loss_cooldown_bars=mtf_cfg.loss_cooldown_bars,
     )
     sample = evaluate_sample_adequacy(trades)
     wf = evaluate_mtf_walk_forward(
         trades, split_cfg, risk_per_trade_pct=cost_model.risk_per_trade_pct
+    )
+    oos_net_rs = wf.pop("oos_net_rs")
+    mc = run_monte_carlo_dd95(
+        oos_net_rs,
+        risk_per_trade_pct=cost_model.risk_per_trade_pct,
+        iterations=1000,
+        seed=42,
     )
 
     tid = _next_trial_id(DEFAULT_EXPERIMENT_LOG)
@@ -326,10 +405,18 @@ def main() -> None:
             "timestamp_utc": datetime.now(UTC).isoformat(),
             "split": "mtf_4h_compass_1h_pullback_research_80pct",
             "holdout_access_count": 0,
-            "note": "4H regime + 1H pullback (RSI 40-60, vol>=ma20, SL2.5, TP3.0, b32)",
-            "sample_adequacy": sample.__dict__,
+            "note": (
+                f"4H regime + 1H pullback (CD={mtf_cfg.loss_cooldown_bars}h, "
+                f"tp_slip={cost_model.effective_tp_slippage_bps}bps)"
+            ),
+            "params": {
+                "cost_model": asdict(cost_model),
+                "mtf_strategy": asdict(mtf_cfg),
+            },
             "diagnostics": diag.__dict__,
-            "todo_6_2_walk_forward": wf,
+            "todo_6_1": sample.__dict__,
+            "todo_6_2": wf,
+            "todo_6_3": mc,
         }
     )
 
@@ -343,7 +430,13 @@ def main() -> None:
     print(f"Train Agg     : {wf['train_aggregate']}")
     print(f"Val Agg       : {wf['val_aggregate']}")
     print(f"Positive Folds: {wf['positive_folds']}/{wf['fold_count']} ({wf['positive_fold_pct']}%)")
+    print(f"Sharpe Drop   : {wf['sharpe_drop_pct']}%")
     print(f"Targets       : {wf['targets']}")
+    print(
+        f"MC 6.3 Status : {'PASS' if mc['passed'] else 'FAIL'} "
+        f"dd50={mc['dd50_pct']}% dd95={mc['dd95_pct']}% dd99={mc['dd99_pct']}% "
+        f"1R={mc['calibrated_risk_pct']}%"
+    )
 
 
 if __name__ == "__main__":

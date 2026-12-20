@@ -17,6 +17,7 @@ def test_load_cost_model_reads_default_yaml() -> None:
     assert model.fee_rate_maker == 0.0
     assert model.fee_rate_taker == 0.0
     assert 2.0 <= model.slippage_bps_per_side <= 5.0
+    assert model.effective_tp_slippage_bps == 0.0
     assert model.taker_latency_ms == 300
 
 

@@ -1,8 +1,15 @@
-"""Offline unit tests for causal 4H-compass + 1H-pullback alignment (MTF runner)."""
+"""Offline unit tests for causal 4H-compass + 1H-pullback alignment and Lapis 1 rules."""
 
+import numpy as np
 import pandas as pd
+import pytest
 
-from algo_trade_btc.backtest.mtf_runner import align_closed_4h_to_1h
+from algo_trade_btc.backtest.costs import BacktestCostModel
+from algo_trade_btc.backtest.mtf_runner import (
+    align_closed_4h_to_1h,
+    load_mtf_strategy_config,
+    run_mtf_simulation,
+)
 
 
 def test_align_closed_4h_to_1h_has_zero_lookahead() -> None:
@@ -25,3 +32,115 @@ def test_align_closed_4h_to_1h_has_zero_lookahead() -> None:
     assert merged["active_regime"].iloc[:4].isna().all()
     assert merged["active_regime"].iloc[4] == "RANGING"
     assert merged["active_regime"].iloc[5] == "RANGING"
+
+
+def _make_synthetic_uptrend_pullback_data(periods_1h: int = 1200) -> tuple[
+    pd.DataFrame, pd.Series, pd.DataFrame, pd.Series, pd.Timestamp
+]:
+    ts_1h = pd.date_range("2022-01-01 00:00:00", periods=periods_1h, freq="1h", tz="UTC")
+    idx = np.arange(periods_1h, dtype="float64")
+    # Smooth 4H-scale uptrend + gentle 1H pullback wave so RSI stays in 40..60 near EMA21.
+    trend = 20000.0 + idx * 8.0
+    wave_1h = -110.0 * np.sin(idx / 2.5)
+    close_1h = trend + wave_1h
+    df_1h = pd.DataFrame(
+        {
+            "timestamp": ts_1h,
+            "open": close_1h - 5.0,
+            "high": close_1h + 60.0,
+            "low": close_1h - 60.0,
+            "close": close_1h,
+            "volume": 1200.0 + 300.0 * (idx % 3 == 0),
+        }
+    )
+    funding_1h = pd.Series(0.0, index=df_1h.index, dtype="float64")
+
+    ts_4h = pd.date_range("2022-01-01 00:00:00", periods=periods_1h // 4, freq="4h", tz="UTC")
+    idx_4h = np.arange(periods_1h // 4, dtype="float64")
+    close_4h = 20000.0 + idx_4h * 32.0
+    df_4h = pd.DataFrame(
+        {
+            "timestamp": ts_4h,
+            "open": close_4h - 24.0,
+            "high": close_4h + 10.0,
+            "low": close_4h - 30.0,
+            "close": close_4h,
+            "volume": 5000.0,
+        }
+    )
+    # Neutral oscillating funding in warmup so post-warmup 0.0 sits near the 50th percentile.
+    funding_4h = pd.Series(
+        np.where(idx_4h < 155, 0.0002 * np.sin(idx_4h), 0.0),
+        index=df_4h.index,
+        dtype="float64",
+    )
+    warmup_end = ts_4h[160]
+    return df_1h, funding_1h, df_4h, funding_4h, warmup_end
+
+
+def test_lapis_1_config_loads_loss_cooldown_and_tp_maker() -> None:
+    cfg = load_mtf_strategy_config()
+    assert cfg.loss_cooldown_bars == 8
+    assert cfg.sl_atr_mult == pytest.approx(2.5)
+    assert cfg.tp_r_multiple == pytest.approx(3.0)
+
+
+def test_loss_cooldown_blocks_immediate_reentry_after_loss() -> None:
+    df_1h, funding_1h, df_4h, funding_4h, warmup_end = _make_synthetic_uptrend_pullback_data()
+    # Inject deep wicks after warmup so trades stop out quickly and test immediate re-entry.
+    mask_post = df_1h["timestamp"] >= warmup_end
+    df_1h.loc[mask_post, "low"] = df_1h.loc[mask_post, "close"] - 900.0
+
+    cm = BacktestCostModel(
+        fee_rate_maker=0.0,
+        fee_rate_taker=0.0,
+        slippage_bps_per_side=3.0,
+        entry_slippage_bps=0.0,
+        exit_slippage_bps=3.0,
+        tp_slippage_bps=0.0,
+        taker_latency_ms=300,
+        risk_per_trade_pct=0.005,
+        initial_capital=1000.0,
+    )
+    trades_no_cd, _ = run_mtf_simulation(
+        df_1h, funding_1h, df_4h, funding_4h, warmup_end=warmup_end, cost_model=cm,
+        loss_cooldown_bars=0,
+    )
+    trades_cd8, _ = run_mtf_simulation(
+        df_1h, funding_1h, df_4h, funding_4h, warmup_end=warmup_end, cost_model=cm,
+        loss_cooldown_bars=8,
+    )
+    assert len(trades_no_cd) > 1
+    assert len(trades_cd8) <= len(trades_no_cd)
+    for prev, curr in zip(trades_cd8, trades_cd8[1:], strict=False):
+        if prev.net_r < 0:
+            gap_hours = (curr.entry_time - prev.exit_time).total_seconds() / 3600.0
+            assert gap_hours >= 9.0
+
+
+def test_tp_maker_zero_slippage_applies_only_to_tp_exits() -> None:
+    df_1h, funding_1h, df_4h, funding_4h, warmup_end = _make_synthetic_uptrend_pullback_data()
+    # Keep ATR calm except rare +2500 upper wicks so open trades hit TP cleanly.
+    mask_post = df_1h["timestamp"] >= warmup_end
+    post_idx = np.flatnonzero(mask_post.to_numpy())
+    df_1h.loc[post_idx[10::15], "high"] = df_1h.loc[post_idx[10::15], "open"] + 2500.0
+    df_1h.loc[mask_post, "low"] = df_1h.loc[mask_post, "open"] - 10.0
+
+    cm_tp_zero = BacktestCostModel(
+        fee_rate_maker=0.0,
+        fee_rate_taker=0.0,
+        slippage_bps_per_side=3.0,
+        entry_slippage_bps=0.0,
+        exit_slippage_bps=3.0,
+        tp_slippage_bps=0.0,
+        taker_latency_ms=300,
+        risk_per_trade_pct=0.005,
+        initial_capital=1000.0,
+    )
+    trades, _ = run_mtf_simulation(
+        df_1h, funding_1h, df_4h, funding_4h, warmup_end=warmup_end, cost_model=cm_tp_zero,
+        loss_cooldown_bars=8, tp_r_multiple=2.0,
+    )
+    tp_trades = [t for t in trades if t.gross_r >= 1.99]
+    assert len(tp_trades) >= 1
+    assert all(t.slippage_r == pytest.approx(0.0) for t in tp_trades)

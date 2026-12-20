@@ -25,6 +25,7 @@ class BacktestCostModel:
     initial_capital: float
     entry_slippage_bps: float | None = None
     exit_slippage_bps: float | None = None
+    tp_slippage_bps: float | None = None
 
     @property
     def effective_entry_slippage_bps(self) -> float:
@@ -42,6 +43,15 @@ class BacktestCostModel:
             else self.exit_slippage_bps
         )
 
+    @property
+    def effective_tp_slippage_bps(self) -> float:
+        """Maker Limit reduceOnly Take-Profit slippage (falls back to exit slippage if unset)."""
+        return (
+            self.effective_exit_slippage_bps
+            if self.tp_slippage_bps is None
+            else self.tp_slippage_bps
+        )
+
     def __post_init__(self) -> None:
         if self.slippage_bps_per_side < 0:
             raise ValueError(
@@ -51,6 +61,8 @@ class BacktestCostModel:
             raise ValueError(f"entry_slippage_bps must be >= 0, got {self.entry_slippage_bps}")
         if self.exit_slippage_bps is not None and self.exit_slippage_bps < 0:
             raise ValueError(f"exit_slippage_bps must be >= 0, got {self.exit_slippage_bps}")
+        if self.tp_slippage_bps is not None and self.tp_slippage_bps < 0:
+            raise ValueError(f"tp_slippage_bps must be >= 0, got {self.tp_slippage_bps}")
         if self.taker_latency_ms < 0:
             raise ValueError(f"taker_latency_ms must be >= 0, got {self.taker_latency_ms}")
         if not (0.0 < self.risk_per_trade_pct <= 0.01):
@@ -65,6 +77,7 @@ def load_cost_model(config_path: Path = DEFAULT_CONFIG_PATH) -> BacktestCostMode
     cfg = raw.get("backtest") or {}
     entry_raw = cfg.get("entry_slippage_bps")
     exit_raw = cfg.get("exit_slippage_bps")
+    tp_raw = cfg.get("tp_slippage_bps")
     return BacktestCostModel(
         fee_rate_maker=float(cfg.get("fee_rate_maker", 0.0)),
         fee_rate_taker=float(cfg.get("fee_rate_taker", 0.0)),
@@ -74,6 +87,7 @@ def load_cost_model(config_path: Path = DEFAULT_CONFIG_PATH) -> BacktestCostMode
         initial_capital=float(cfg["initial_capital"]),
         entry_slippage_bps=None if entry_raw is None else float(entry_raw),
         exit_slippage_bps=None if exit_raw is None else float(exit_raw),
+        tp_slippage_bps=None if tp_raw is None else float(tp_raw),
     )
 
 
