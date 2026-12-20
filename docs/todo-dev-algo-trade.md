@@ -76,7 +76,7 @@ Daftar kerja (*todo list*) ini disusun berurutan dari awal hingga bot layak dija
 - [x] **6.3 Uji Monte Carlo & kalibrasi `dd95`**: Acak urutan transaksi OOS minimal `1.000` kali — **Target**: persentil ke-95 *max drawdown* (`dd95`) `<= 30%`; jika `dd95 > 25%`, turunkan nilai `1R` hingga `dd95 <= 25%`.
 - [x] **6.4 Uji sensitivitas parameter**: Geser masing-masing parameter utama sebesar `-20%`, `-10%`, `+10%`, dan `+20%` — **Target**: minimal `>= 75%` varian hasil pergeseran tetap mencatat `Expectancy > 0R` dan `Profit Factor >= 1.10`.
 - [x] **6.5 Uji biaya pesimistis (2× *slippage*)**: Jalankan ulang simulasi dengan *slippage* digandakan (`0.10%` per sisi) + *funding* penuh — **Target**: strategi tetap menghasilkan `Expectancy > 0R` dan `Profit Factor >= 1.05`.
-- [ ] **6.6 Pencatatan jumlah percobaan (*trial count*)**: Log setiap kombinasi parameter yang pernah diuji ke file audit — **Target**: `100%` percobaan tercatat dengan angka `N` eksplisit (usahakan `N <= 50` varian terarah, bukan ribuan tebakan acak).
+- [x] **6.6 Pencatatan jumlah percobaan (*trial count*)**: Log setiap kombinasi parameter yang pernah diuji ke file audit — **Target**: `100%` percobaan tercatat dengan angka `N` eksplisit (usahakan `N <= 50` varian terarah, bukan ribuan tebakan acak).
 - [ ] **6.7 Ujian Buta (*Holdout*) satu kali**: Setelah semua parameter dibekukan, jalankan tepat `1` kali pada data *Holdout* (`20%` terakhir yang belum pernah disentuh) — **Target**: `Sharpe Ratio >= 0.8`, `Profit Factor >= 1.20`, `Expectancy > 0R`, dan `Max Drawdown <= 30%`. Jika gagal, **dilarang** menala ulang di data *Holdout* yang sama!
 
 **Gerbang Lulus Kelompok 6**: `7/7` item lulus termasuk Ujian Buta (`Holdout` dibuka tepat `1` kali). Jika gagal, strategi dirombak dari Kelompok 5.
