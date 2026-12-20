@@ -7,6 +7,16 @@ market:
 risk:
   max_leverage_long: 3
   max_leverage_short: 5
+  risk_fraction_1r: 0.005          # 0.5% default (initial range 0.5%-1.0%)
+  max_risk_fraction_1r: 0.01       # hard cap 1.0% per trade
+  max_margin_share: 0.5            # max 50% of free balance per position
+  min_liquidation_buffer_mult: 2.0 # liquidation distance >= 2.0x SL distance
+  max_trades_per_day: 5            # user override: max 5 BTC trades per 24h
+  max_daily_loss_pct: 0.03         # daily loss limit <= 3.0%
+  daily_loss_cooldown_hours: 24    # 24h cooldown after hitting daily loss limit
+  consecutive_loss_limit: 4        # cooldown after 4 consecutive losses
+  consecutive_loss_cooldown_hours: 6
+  hwm_reserve_ratio: 0.4           # 40% reserved (30%-50%), 60% compounded
 
 data:
   source: binance_vision

@@ -46,7 +46,7 @@ Daftar kerja (*todo list*) ini disusun berurutan dari awal hingga bot layak dija
 
 ## Kelompok 4: Manajemen Risiko, *Compounding*, & Rem Darurat
 
-- [ ] **4.1 Rumus ukuran posisi berbasis `1R`**: Implementasikan `Ukuran ($) = (Modal × f) ÷ Jarak SL` dengan nilai `f` awal di rentang `0.5%–1.0%` — **Target**: `100%` transaksi memiliki proyeksi rugi maksimal saat SL `<= 1.0%` dari ekuitas aktif (sebelum *slippage* ekstrem).
+- [x] **4.1 Rumus ukuran posisi berbasis `1R`**: Implementasikan `Ukuran ($) = (Modal × f) ÷ Jarak SL` dengan nilai `f` awal di rentang `0.5%–1.0%` — **Target**: `100%` transaksi memiliki proyeksi rugi maksimal saat SL `<= 1.0%` dari ekuitas aktif (sebelum *slippage* ekstrem).
 - [ ] **4.2 Batas *leverage*, margin, & *Liquidation Buffer***: Kunci batas keras di modul risiko sebelum order dikirim — **Target**: *leverage* maksimal `<= 3x` (*Long*) dan `<= 5x` (*Short*), `marginMode == 1` (*Isolated*), pemakaian jaminan per posisi `<= 50%` saldo bebas, dan jarak harga likuidasi `>= 2.0×` jarak *Stop-Loss* pada `100%` transaksi.
 - [ ] **4.3 Batas harian & anti-*overtrading***: Pasang pembatas frekuensi dan kerugian harian — **Target**: maksimal `1–3` transaksi BTC per `24` jam (`max_trades_per_day <= 3`), batas rugi harian `<= 3.0%` (otomatis jeda `24` jam jika tersentuh), dan jeda otomatis `>= 6` jam setelah `4` rugi beruntun.
 - [ ] **4.4 *Compounding* aman (*HWM Ratchet*)**: Implementasikan pembaruan modal risiko berbasis puncak tertinggi (*High-Water Mark* / HWM) — **Target**: `0%` penyisihan profit saat ekuitas `< HWM`; saat menembus puncak baru (`ekuitas > HWM`), tepat `30%–50%` dari selisih profit di atas HWM disisihkan ke cadangan dan `50%–70%` digulung ke modal kerja.
