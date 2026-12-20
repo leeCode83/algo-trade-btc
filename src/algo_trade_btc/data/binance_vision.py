@@ -263,12 +263,6 @@ def parse_metrics_csv(csv_bytes: bytes) -> pd.DataFrame:
             "open_interest_usd": pd.to_numeric(
                 raw["sum_open_interest_value"], errors="coerce"
             ).astype("float64"),
-            "long_short_account_ratio": pd.to_numeric(
-                raw["count_long_short_ratio"], errors="coerce"
-            ).astype("float64"),
-            "taker_buy_sell_ratio": pd.to_numeric(
-                raw["sum_taker_long_short_vol_ratio"], errors="coerce"
-            ).astype("float64"),
         }
     )
 
@@ -424,7 +418,7 @@ async def download_and_build_datasets(config: DataConfig) -> dict[str, Any]:
     summary["datasets"].append(_summarize_df(oi_5m_out.name, oi_5m))
 
     oi_1h = (
-        oi_5m.set_index("timestamp").resample("1h").last().reset_index()
+        oi_5m.set_index("timestamp").resample("1h").last().dropna().reset_index()
         if not oi_5m.empty
         else pd.DataFrame()
     )
