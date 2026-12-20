@@ -97,6 +97,7 @@ def _should_trigger(spec: StrategySpec, row: Mapping[str, Any]) -> bool:
     ema20 = float(row["ema_20"])
     ema50 = float(row["ema_50"])
     funding_pct = float(row["funding_pct_180d"])
+    rsi_14 = float(row.get("rsi_14", 50.0))
 
     if spec.family == "TREND_PULLBACK":
         if spec.side == "LONG":
@@ -104,14 +105,16 @@ def _should_trigger(spec: StrategySpec, row: Mapping[str, Any]) -> bool:
         return ema20 < ema50 and close >= ema20 * 0.995 and close <= ema50
 
     if spec.family == "MEAN_REV":
+        # Require RSI(14) exhaustion (<30 / >70) as specified in the research report.
         if spec.side == "LONG":
-            return close < ema20 * 0.99
-        return close > ema20 * 1.01
+            return close < ema20 * 0.99 and rsi_14 < 30.0
+        return close > ema20 * 1.01 and rsi_14 > 70.0
 
     if spec.family == "FUNDING_SQUEEZE":
+        # Require price-turn confirmation across EMA20 so we don't fade runaway trends.
         if spec.side == "LONG":
-            return funding_pct < 0.10
-        return funding_pct > 0.90
+            return funding_pct < 0.10 and close > ema20
+        return funding_pct > 0.90 and close < ema20
 
     return False
 

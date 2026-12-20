@@ -72,3 +72,46 @@ def test_evaluate_strategy_signal_respects_active_regime() -> None:
     assert sig.take_profit == pytest.approx(108.0)
     assert sig.breakeven_trigger_price == pytest.approx(104.0)
     assert sig.reduce_only is True
+
+
+def test_funding_squeeze_and_mean_rev_require_confirmation() -> None:
+    by_name = {s.name: s for s in build_default_strategies()}
+
+    rally_row = {
+        "close": 105.0,
+        "ema_20": 100.0,
+        "ema_50": 95.0,
+        "atr_14": 2.0,
+        "funding_pct_180d": 0.95,
+        "rsi_14": 65.0,
+    }
+    # Do not short runaway rally even when funding percentile > 90%.
+    assert (
+        evaluate_strategy_signal(
+            by_name["FundingSqueeze_Short"], rally_row, Regime.FUNDING_EXTREME, 105.0
+        )
+        is None
+    )
+
+    turning_down = dict(rally_row, close=99.0)
+    assert (
+        evaluate_strategy_signal(
+            by_name["FundingSqueeze_Short"], turning_down, Regime.FUNDING_EXTREME, 99.0
+        )
+        is not None
+    )
+
+    mild_dip = {
+        "close": 98.0,
+        "ema_20": 100.0,
+        "ema_50": 100.0,
+        "atr_14": 2.0,
+        "funding_pct_180d": 0.5,
+        "rsi_14": 40.0,
+    }
+    assert evaluate_strategy_signal(by_name["MeanRev_Long"], mild_dip, Regime.RANGING, 98.0) is None
+    oversold = dict(mild_dip, rsi_14=28.0)
+    assert (
+        evaluate_strategy_signal(by_name["MeanRev_Long"], oversold, Regime.RANGING, 98.0)
+        is not None
+    )

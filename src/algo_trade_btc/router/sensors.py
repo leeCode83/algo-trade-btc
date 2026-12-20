@@ -50,6 +50,17 @@ def _compute_choppiness(df: pd.DataFrame, period: int) -> pd.Series:
     return (100.0 * np.log10(ratio) / np.log10(period)).fillna(50.0)
 
 
+def _compute_rsi(close: pd.Series, period: int = 14) -> pd.Series:
+    delta = close.diff()
+    gain = delta.clip(lower=0.0)
+    loss = (-delta).clip(lower=0.0)
+    avg_gain = gain.ewm(alpha=1.0 / period, min_periods=period, adjust=False).mean()
+    avg_loss = loss.ewm(alpha=1.0 / period, min_periods=period, adjust=False).mean()
+    rs = avg_gain / avg_loss.replace(0.0, np.nan)
+    rsi = 100.0 - (100.0 / (1.0 + rs))
+    return rsi.fillna(50.0)
+
+
 def _rolling_percentile_rank(series: pd.Series, window: int, min_periods: int) -> pd.Series:
     def _rank_last(values: np.ndarray) -> float:
         return float(np.mean(values <= values[-1]))
@@ -116,5 +127,6 @@ def compute_regime_sensors(
     out["ema_50"] = df_4h["close"].ewm(span=50, adjust=False).mean()
     out["ema_200"] = df_4h["close"].ewm(span=200, adjust=False).mean()
     out["chop_14"] = _compute_choppiness(df_4h, chop_period)
+    out["rsi_14"] = _compute_rsi(df_4h["close"].astype("float64"), period=14)
     out["close"] = df_4h["close"].astype("float64")
     return out
