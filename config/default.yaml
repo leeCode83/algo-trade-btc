@@ -21,3 +21,11 @@ data:
   processed_dir: data/processed
   max_concurrency: 16
   warmup_bars_4h: 150  # 150 x 4h = 600 hours (0 trades allowed before warmup ends)
+
+backtest:
+  fee_rate_maker: 0.0
+  fee_rate_taker: 0.0
+  slippage_bps_per_side: 3.0       # 0.03% per side (inside 0.02%-0.05% range)
+  taker_latency_ms: 300            # Lighter Standard taker/cancel latency
+  risk_per_trade_pct: 0.005        # 0.5% initial 1R against capital
+  initial_capital: 1000.0

@@ -1,0 +1,121 @@
+"""Realistic Lighter backtest cost model: hourly funding, slippage, and latency (todo 3.3)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+import pandas as pd
+import yaml
+
+DEFAULT_CONFIG_PATH = Path("config/default.yaml")
+Side = Literal["LONG", "SHORT"]
+
+
+@dataclass(frozen=True)
+class BacktestCostModel:
+    """Externalized fee, slippage, and execution latency parameters."""
+
+    fee_rate_maker: float
+    fee_rate_taker: float
+    slippage_bps_per_side: float
+    taker_latency_ms: int
+    risk_per_trade_pct: float
+    initial_capital: float
+
+    def __post_init__(self) -> None:
+        if self.slippage_bps_per_side < 0:
+            raise ValueError(
+                f"slippage_bps_per_side must be >= 0, got {self.slippage_bps_per_side}"
+            )
+        if self.taker_latency_ms < 0:
+            raise ValueError(f"taker_latency_ms must be >= 0, got {self.taker_latency_ms}")
+        if not (0.0 < self.risk_per_trade_pct <= 0.01):
+            raise ValueError(
+                f"risk_per_trade_pct must be in (0, 0.01], got {self.risk_per_trade_pct}"
+            )
+
+
+def load_cost_model(config_path: Path = DEFAULT_CONFIG_PATH) -> BacktestCostModel:
+    """Load ``BacktestCostModel`` from YAML config."""
+    raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    cfg = raw.get("backtest") or {}
+    return BacktestCostModel(
+        fee_rate_maker=float(cfg.get("fee_rate_maker", 0.0)),
+        fee_rate_taker=float(cfg.get("fee_rate_taker", 0.0)),
+        slippage_bps_per_side=float(cfg["slippage_bps_per_side"]),
+        taker_latency_ms=int(cfg["taker_latency_ms"]),
+        risk_per_trade_pct=float(cfg["risk_per_trade_pct"]),
+        initial_capital=float(cfg["initial_capital"]),
+    )
+
+
+def apply_taker_slippage(
+    price: float,
+    *,
+    side: Side,
+    is_entry: bool,
+    slippage_bps: float,
+) -> float:
+    """Adjust execution price adversely for taker slippage (buy higher, sell lower)."""
+    if price <= 0:
+        raise ValueError(f"price must be > 0, got {price}")
+    if slippage_bps < 0:
+        raise ValueError(f"slippage_bps must be >= 0, got {slippage_bps}")
+
+    side_norm = side.upper()
+    if side_norm not in ("LONG", "SHORT"):
+        raise ValueError(f"side must be 'LONG' or 'SHORT', got {side!r}")
+
+    slip_frac = slippage_bps / 10_000.0
+    is_buy = (side_norm == "LONG" and is_entry) or (side_norm == "SHORT" and not is_entry)
+    return float(price * (1.0 + slip_frac if is_buy else 1.0 - slip_frac))
+
+
+def compute_funding_payment(
+    *,
+    notional_usd: float,
+    side: Side,
+    funding_rates_1h: pd.Series,
+) -> float:
+    """Compute signed USD funding PnL across all hourly boundaries while a position is open.
+
+    Convention (matches perpetual futures): when funding rate > 0, LONG pays (negative PnL)
+    and SHORT receives (positive PnL); when funding rate < 0, the opposite holds.
+    """
+    if notional_usd <= 0:
+        raise ValueError(f"notional_usd must be > 0, got {notional_usd}")
+    side_norm = side.upper()
+    if side_norm not in ("LONG", "SHORT"):
+        raise ValueError(f"side must be 'LONG' or 'SHORT', got {side!r}")
+    if funding_rates_1h.empty:
+        return 0.0
+
+    total_rate = float(funding_rates_1h.sum())
+    direction_sign = -1.0 if side_norm == "LONG" else 1.0
+    return float(direction_sign * notional_usd * total_rate)
+
+
+def collect_position_funding_rates(
+    funding_1h_df: pd.DataFrame,
+    *,
+    entry_time: pd.Timestamp,
+    exit_time: pd.Timestamp,
+) -> pd.Series:
+    """Select hourly funding rates settled while ``entry_time < ts <= exit_time``."""
+    if exit_time < entry_time:
+        raise ValueError(f"exit_time ({exit_time}) must be >= entry_time ({entry_time})")
+    mask = (funding_1h_df["timestamp"] > entry_time) & (funding_1h_df["timestamp"] <= exit_time)
+    return funding_1h_df.loc[mask, "funding_rate_1h"]
+
+
+def compute_execution_timestamp(
+    signal_ts: pd.Timestamp,
+    *,
+    latency_ms: int = 300,
+) -> pd.Timestamp:
+    """Apply taker/cancel execution latency to a signal timestamp."""
+    if latency_ms < 0:
+        raise ValueError(f"latency_ms must be >= 0, got {latency_ms}")
+    return signal_ts + pd.Timedelta(milliseconds=latency_ms)
