@@ -5,6 +5,8 @@ description = "BTC perpetual futures algorithmic trading bot targeting Lighter"
 requires-python = ">=3.11"
 dependencies = [
     "lighter-sdk",
+    "pandas>=2.2",
+    "pyarrow>=17.0",
     "python-dotenv>=1.0",
     "pyyaml>=6.0",
 ]

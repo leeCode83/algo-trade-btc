@@ -7,3 +7,16 @@ market:
 risk:
   max_leverage_long: 3
   max_leverage_short: 5
+
+data:
+  source: binance_vision
+  symbol: BTCUSDT
+  start_date: "2020-09-01"
+  end_date: "2026-11-30"
+  timeframes:
+    - 15m
+    - 1h
+    - 4h
+  raw_dir: data/raw/binance_vision
+  processed_dir: data/processed
+  max_concurrency: 16

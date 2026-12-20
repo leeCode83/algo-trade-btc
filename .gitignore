@@ -17,6 +17,7 @@ build/
 
 # Local data, state, and logs
 data/raw/
+data/processed/
 *.sqlite
 *.sqlite3
 *.db
