@@ -80,7 +80,7 @@ def run_deterministic_simulation(
                     raw_exit,
                     side=open_signal.side,
                     is_entry=False,
-                    slippage_bps=cost_model.slippage_bps_per_side,
+                    slippage_bps=cost_model.effective_exit_slippage_bps,
                 )
                 direction = 1.0 if open_signal.side == "LONG" else -1.0
                 gross_r = direction * (raw_exit - open_signal.entry_price) / open_risk_dist
@@ -134,7 +134,7 @@ def run_deterministic_simulation(
                     entry_price,
                     side=sig.side,
                     is_entry=True,
-                    slippage_bps=cost_model.slippage_bps_per_side,
+                    slippage_bps=cost_model.effective_entry_slippage_bps,
                 )
                 open_risk_dist = abs(sig.entry_price - sig.stop_loss)
                 break

@@ -35,7 +35,9 @@ data:
 backtest:
   fee_rate_maker: 0.0
   fee_rate_taker: 0.0
-  slippage_bps_per_side: 3.0       # 0.03% per side (inside 0.02%-0.05% range)
+  slippage_bps_per_side: 3.0       # 0.03% taker slippage (also used for 2x stress tests)
+  entry_slippage_bps: 0.0          # maker Post-Only entry on Lighter Standard
+  exit_slippage_bps: 3.0           # taker exit slippage (SL / time stop)
   taker_latency_ms: 300            # Lighter Standard taker/cancel latency
   risk_per_trade_pct: 0.005        # 0.5% initial 1R against capital
   initial_capital: 1000.0
