@@ -1,0 +1,9 @@
+mode: DRY_RUN
+
+market:
+  symbol: BTC
+  margin_mode: 1  # 1 = Isolated Margin
+
+risk:
+  max_leverage_long: 3
+  max_leverage_short: 5

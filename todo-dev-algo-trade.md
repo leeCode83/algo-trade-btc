@@ -10,7 +10,7 @@ Daftar kerja (*todo list*) ini disusun berurutan dari awal hingga bot layak dija
 
 ## Kelompok 1: Fondasi Proyek, Keamanan, & Koneksi Dasar Lighter
 
-- [ ] **1.1 Struktur repositori & pemisahan rahasia**: Pisahkan kode menjadi minimal `5` modul terpisah (`data`, `router`, `strategies`, `risk`, `execution`) dan simpan *API private key* hanya di `.env` — **Target**: `0` kunci privat/rahasia terlacak di `git status` atau riwayat *commit*.
+- [x] **1.1 Struktur repositori & pemisahan rahasia**: Pisahkan kode menjadi minimal `5` modul terpisah (`data`, `router`, `strategies`, `risk`, `execution`) dan simpan *API private key* hanya di `.env` — **Target**: `0` kunci privat/rahasia terlacak di `git status` atau riwayat *commit*.
 - [ ] **1.2 Sub-akun khusus bot di Lighter**: Buat tepat `1` sub-akun khusus bot (dari maksimal `4` sub-akun akun Standard) agar dana utama terpisah — **Target**: `1` `account_index` khusus bot terverifikasi dan `0%` saldo utama berada di sub-akun uji.
 - [ ] **1.3 Instalasi SDK & pengambilan spesifikasi pasar dinamis**: Pasang `lighter-python` dan tarik metadata BTC dari `/api/v1/orderBookDetails` saat startup — **Target**: `0` angka `market_id`, `price_decimals`, dan `size_decimals` yang ditulis manual (*hard-coded*); nilai terbaca otomatis cocok dengan spesifikasi aktif (`price step = 0.1`, `amount step = 0.00001`).
 - [ ] **1.4 Konversi bilangan bulat (*integer scaling*)**: Buat fungsi konversi harga & ukuran order ke *integer* sesuai desimal pasar — **Target**: `100%` lulus minimal `10` *unit test* pembulatan harga/ukuran tanpa *error* presisi desimal.
