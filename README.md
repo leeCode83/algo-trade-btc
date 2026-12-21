@@ -93,30 +93,24 @@ The first `150` 4H bars (`600` hours) are reserved for indicator **warmup** (0 t
 
 Once the frozen candidate passes the Holdout gate (Group 6.7) and Groups 7–8 are implemented, live trading on **Lighter** will follow this automated loop:
 
-```
-Startup & Safety Read-Back (.env, market specs, Isolated Margin <= 3x/5x, SQLite state)
-        │
-        ▼
-WebSocket Stream (live candles + market_stats, ping <= 90s, REST <= 45 req/min)
-        │
-        ▼  (on every closed 1H / 4H bar)
-4H Regime Router (4 sensors -> priority state machine -> 3-bar hysteresis lock)
-        │
-        ▼
-Strategy Evaluation (1H Trend Pullback or 4H Donchian Breakout)
-        │
-        ▼
-Risk & Capital Gate (1R = 0.5%, <= 50% margin share, liq buffer >= 2x SL,
-                     daily limits, HWM ratchet, drawdown throttle)
-        │
-        ▼
-Bounded Post-Only Chaser (maker limit entry, max 5 replaces, 0 market entries)
-        │
-        ▼  (within <= 3s of fill)
-Grouped OTOCO Orders (Stop-Loss on markPrice + Take-Profit, both reduceOnly=True)
-        │
-        ▼
-5 Continuous Position Guardrails + SQLite Persistence + Telegram Alerts
+```mermaid
+flowchart TD
+    S["Startup & Safety Read-Back (.env, market specs, Isolated Margin <= 3x/5x, SQLite state)"]
+    W["WebSocket Stream (live candles + market_stats, ping <= 90s, REST <= 45 req/min)"]
+    R["4H Regime Router (4 sensors -> priority state machine -> 3-bar hysteresis lock)"]
+    ST["Strategy Evaluation (1H Trend Pullback or 4H Donchian Breakout)"]
+    RK["Risk & Capital Gate (1R = 0.5%, <= 50% margin share, liq buffer >= 2x SL, daily limits, HWM ratchet, drawdown throttle)"]
+    EX["Bounded Post-Only Chaser (maker limit entry, max 5 replaces, 0 market entries)"]
+    OT["Grouped OTOCO Orders (Stop-Loss on markPrice + Take-Profit, both reduceOnly=True)"]
+    GR["5 Continuous Position Guardrails + SQLite Persistence + Telegram Alerts"]
+
+    S --> W
+    W -->|"On every closed 1H / 4H bar"| R
+    R --> ST
+    ST --> RK
+    RK -->|"Approved"| EX
+    EX -->|"Within <= 3s of fill"| OT
+    OT --> GR
 ```
 
 1. **Startup & Account Guardrails**: Reads API keys strictly from `.env`, fetches live BTC market decimals from `/api/v1/orderBookDetails`, and verifies via API read-back that the dedicated bot sub-account is locked to **Isolated Margin** (`marginMode = 1`, meaning only the margin assigned to that trade is at risk) with leverage capped at `<= 3x` (Long) and `<= 5x` (Short).
