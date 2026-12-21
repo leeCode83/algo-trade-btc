@@ -85,14 +85,14 @@ def test_lapis_1_config_loads_loss_cooldown_and_tp_maker() -> None:
     assert cfg.sl_atr_mult == pytest.approx(2.5)
     assert cfg.sl_timeframe == "4h"
     assert cfg.sl_atr_4h_mult == pytest.approx(1.5)
-    assert cfg.tp_r_multiple == pytest.approx(1.0)
+    assert cfg.tp_r_multiple == pytest.approx(1.25)
     assert cfg.macro_ema200_filter is True
     assert cfg.allow_short is False
     assert cfg.breakout_4h.enabled is True
     assert cfg.breakout_4h.allow_short is False
     assert cfg.breakout_4h.lookback_bars_4h == 20
     assert cfg.breakout_4h.sl_atr_4h_mult == pytest.approx(2.0)
-    assert cfg.breakout_4h.tp_r_multiple == pytest.approx(1.0)
+    assert cfg.breakout_4h.tp_r_multiple == pytest.approx(1.25)
 
 
 def test_loss_cooldown_blocks_immediate_reentry_after_loss() -> None:
@@ -318,3 +318,14 @@ def test_breakout_allow_short_false_blocks_short_breakouts() -> None:
         macro_ema200_filter=True,
     )
     assert len(trades) == 0
+
+
+def test_load_mtf_strategy_config_reads_todo_2_3_breakeven_offset() -> None:
+    from algo_trade_btc.backtest.mtf_runner import load_mtf_strategy_config
+
+    cfg = load_mtf_strategy_config()
+    assert cfg.tp_r_multiple == 1.25
+    assert cfg.max_hold_bars_1h == 64
+    assert cfg.breakeven_trigger_r == 0.75
+    assert cfg.breakeven_offset_r == 0.15
+    assert cfg.unblock_funding_when_disabled is False

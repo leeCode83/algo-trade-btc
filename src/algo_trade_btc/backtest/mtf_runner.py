@@ -126,6 +126,7 @@ class MtfStrategyConfig:
     tp_r_multiple: float = 3.0
     max_hold_bars_1h: int = 32
     breakeven_trigger_r: float = 1.0
+    breakeven_offset_r: float = 0.0
     partial_tp_enabled: bool = False
     partial_tp_r: float = 1.0
     partial_tp_fraction: float = 0.5
@@ -197,6 +198,7 @@ def load_mtf_strategy_config(config_path: Path = DEFAULT_CONFIG_PATH) -> MtfStra
         tp_r_multiple=float(cfg.get("tp_r_multiple", 3.0)),
         max_hold_bars_1h=int(cfg.get("max_hold_bars_1h", 32)),
         breakeven_trigger_r=float(cfg.get("breakeven_trigger_r", 1.0)),
+        breakeven_offset_r=float(cfg.get("breakeven_offset_r", 0.0)),
         partial_tp_enabled=bool(cfg.get("partial_tp_enabled", False)),
         partial_tp_r=float(cfg.get("partial_tp_r", 1.0)),
         partial_tp_fraction=float(cfg.get("partial_tp_fraction", 0.5)),
@@ -361,6 +363,7 @@ def run_mtf_simulation(
     tp_r_multiple: float = 3.0,
     max_hold_bars_1h: int = 32,
     breakeven_trigger_r: float = 1.0,
+    breakeven_offset_r: float = 0.0,
     partial_tp_enabled: bool = False,
     partial_tp_r: float = 1.0,
     partial_tp_fraction: float = 0.5,
@@ -530,9 +533,9 @@ def run_mtf_simulation(
                 partial_taken = False
             else:
                 if open_side == "LONG" and float(nb["high"]) >= open_be:
-                    open_sl = max(open_sl, open_entry)
+                    open_sl = max(open_sl, open_entry + open_r * breakeven_offset_r)
                 elif open_side == "SHORT" and float(nb["low"]) <= open_be:
-                    open_sl = min(open_sl, open_entry)
+                    open_sl = min(open_sl, open_entry - open_r * breakeven_offset_r)
             continue
 
         if i < cooldown_until_idx:
@@ -716,6 +719,7 @@ def main() -> None:
         tp_r_multiple=mtf_cfg.tp_r_multiple,
         max_hold_bars_1h=mtf_cfg.max_hold_bars_1h,
         breakeven_trigger_r=mtf_cfg.breakeven_trigger_r,
+        breakeven_offset_r=mtf_cfg.breakeven_offset_r,
         partial_tp_enabled=mtf_cfg.partial_tp_enabled,
         partial_tp_r=mtf_cfg.partial_tp_r,
         partial_tp_fraction=mtf_cfg.partial_tp_fraction,
