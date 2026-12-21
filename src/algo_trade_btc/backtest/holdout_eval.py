@@ -148,6 +148,7 @@ def run_blind_holdout_once(
         partial_tp_enabled=mtf_cfg.partial_tp_enabled,
         partial_tp_r=mtf_cfg.partial_tp_r,
         partial_tp_fraction=mtf_cfg.partial_tp_fraction,
+        macro_ema200_filter=mtf_cfg.macro_ema200_filter,
         rsi_min=mtf_cfg.rsi_min,
         rsi_max=mtf_cfg.rsi_max,
         loss_cooldown_bars=mtf_cfg.loss_cooldown_bars,

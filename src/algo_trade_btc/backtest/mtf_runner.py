@@ -68,6 +68,7 @@ class Breakout4HConfig:
     """Parameters for the secondary 4H closed-bar Donchian breakout sleeve."""
 
     enabled: bool = True
+    allow_short: bool = True
     lookback_bars_4h: int = 20
     sl_atr_4h_mult: float = 2.0
     tp_r_multiple: float = 2.5
@@ -94,6 +95,7 @@ class MtfStrategyConfig:
     partial_tp_enabled: bool = False
     partial_tp_r: float = 1.0
     partial_tp_fraction: float = 0.5
+    macro_ema200_filter: bool = False
     rsi_min: float = 40.0
     rsi_max: float = 60.0
     loss_cooldown_bars: int = 8
@@ -121,6 +123,7 @@ def load_mtf_strategy_config(config_path: Path = DEFAULT_CONFIG_PATH) -> MtfStra
     bo_cfg = cfg.get("breakout_4h") or {}
     breakout = Breakout4HConfig(
         enabled=bool(bo_cfg.get("enabled", True)),
+        allow_short=bool(bo_cfg.get("allow_short", True)),
         lookback_bars_4h=int(bo_cfg.get("lookback_bars_4h", 20)),
         sl_atr_4h_mult=float(bo_cfg.get("sl_atr_4h_mult", 2.0)),
         tp_r_multiple=float(bo_cfg.get("tp_r_multiple", 2.5)),
@@ -139,6 +142,7 @@ def load_mtf_strategy_config(config_path: Path = DEFAULT_CONFIG_PATH) -> MtfStra
         partial_tp_enabled=bool(cfg.get("partial_tp_enabled", False)),
         partial_tp_r=float(cfg.get("partial_tp_r", 1.0)),
         partial_tp_fraction=float(cfg.get("partial_tp_fraction", 0.5)),
+        macro_ema200_filter=bool(cfg.get("macro_ema200_filter", False)),
         rsi_min=float(cfg.get("rsi_min", 40.0)),
         rsi_max=float(cfg.get("rsi_max", 60.0)),
         loss_cooldown_bars=int(cfg.get("loss_cooldown_bars", 8)),
@@ -164,11 +168,17 @@ def _resolve_mtf_entry_signal(
     rsi_min: float,
     rsi_max: float,
     breakout_cfg: Breakout4HConfig,
+    macro_ema200_filter: bool = False,
 ) -> tuple[str, float, float, int, float] | None:
     """Resolve Priority 1 (1H TrendPullback) then Priority 2 (4H Range Breakout) causally."""
     regime_val = str(row["active_regime"])
     if regime_val == Regime.HIGH_VOL_CHAOS.value:
         return None
+
+    c4 = float(row["close_4h"])
+    ema200_4h = float(row["ema_200_4h"])
+    macro_long_ok = (not macro_ema200_filter) or (c4 > ema200_4h)
+    macro_short_ok = (not macro_ema200_filter) or (c4 < ema200_4h)
 
     # Priority 1: 1H pullback aligned with closed 4H TRENDING regime.
     if (
@@ -176,12 +186,12 @@ def _resolve_mtf_entry_signal(
         and float(row["volume"]) >= vol_base
         and rsi_min <= rsi <= rsi_max
     ):
-        up_trend = float(row["ema_20_4h"]) > float(row["ema_50_4h"]) > float(row["ema_200_4h"])
-        dn_trend = float(row["ema_20_4h"]) < float(row["ema_50_4h"]) < float(row["ema_200_4h"])
+        up_trend = float(row["ema_20_4h"]) > float(row["ema_50_4h"]) > ema200_4h
+        dn_trend = float(row["ema_20_4h"]) < float(row["ema_50_4h"]) < ema200_4h
         side: str | None = None
-        if up_trend and e21 * 0.99 <= close <= e21 * 1.003:
+        if up_trend and macro_long_ok and e21 * 0.99 <= close <= e21 * 1.003:
             side = "LONG"
-        elif dn_trend and e21 * 0.997 <= close <= e21 * 1.01:
+        elif dn_trend and macro_short_ok and e21 * 0.997 <= close <= e21 * 1.01:
             side = "SHORT"
         if side is not None:
             r_dist = atr_4h * sl_atr_4h_mult if sl_timeframe == "4h" else atr_1h * sl_atr_mult
@@ -192,9 +202,8 @@ def _resolve_mtf_entry_signal(
         is_4h_close = pd.Timestamp(row["timestamp"]) == pd.Timestamp(row["close_time"])
         hi = float(row["donchian_high_4h"])
         lo = float(row["donchian_low_4h"])
-        c4 = float(row["close_4h"])
         if is_4h_close and np.isfinite(hi) and np.isfinite(lo):
-            if c4 > hi and float(row["ema_20_4h"]) >= float(row["ema_50_4h"]):
+            if c4 > hi and macro_long_ok and float(row["ema_20_4h"]) >= float(row["ema_50_4h"]):
                 return (
                     "LONG",
                     atr_4h * breakout_cfg.sl_atr_4h_mult,
@@ -202,7 +211,12 @@ def _resolve_mtf_entry_signal(
                     breakout_cfg.max_hold_bars_1h,
                     breakout_cfg.breakeven_trigger_r,
                 )
-            if c4 < lo and float(row["ema_20_4h"]) <= float(row["ema_50_4h"]):
+            if (
+                breakout_cfg.allow_short
+                and c4 < lo
+                and macro_short_ok
+                and float(row["ema_20_4h"]) <= float(row["ema_50_4h"])
+            ):
                 return (
                     "SHORT",
                     atr_4h * breakout_cfg.sl_atr_4h_mult,
@@ -248,6 +262,7 @@ def run_mtf_simulation(
     partial_tp_enabled: bool = False,
     partial_tp_r: float = 1.0,
     partial_tp_fraction: float = 0.5,
+    macro_ema200_filter: bool = False,
     rsi_min: float = 40.0,
     rsi_max: float = 60.0,
     loss_cooldown_bars: int = 8,
@@ -434,6 +449,7 @@ def run_mtf_simulation(
             rsi_min=rsi_min,
             rsi_max=rsi_max,
             breakout_cfg=bo_cfg,
+            macro_ema200_filter=macro_ema200_filter,
         )
 
         if signal is not None:
@@ -585,6 +601,7 @@ def main() -> None:
         partial_tp_enabled=mtf_cfg.partial_tp_enabled,
         partial_tp_r=mtf_cfg.partial_tp_r,
         partial_tp_fraction=mtf_cfg.partial_tp_fraction,
+        macro_ema200_filter=mtf_cfg.macro_ema200_filter,
         rsi_min=mtf_cfg.rsi_min,
         rsi_max=mtf_cfg.rsi_max,
         loss_cooldown_bars=mtf_cfg.loss_cooldown_bars,

@@ -49,20 +49,22 @@ mtf_strategy:
   sl_atr_mult: 2.5
   sl_timeframe: "4h"               # Lapis 2B: scale SL using closed 4H ATR(14)
   sl_atr_4h_mult: 1.5              # stays inside 1.5x-2.5x ATR rule (todo 5.4)
-  tp_r_multiple: 3.0
+  tp_r_multiple: 1.5
   max_hold_bars_1h: 32
   breakeven_trigger_r: 1.0
-  partial_tp_enabled: false        # paused at G2-A stop gate; awaiting user decision
+  partial_tp_enabled: false
   partial_tp_r: 1.0
   partial_tp_fraction: 0.5
+  macro_ema200_filter: true        # R2-C: LONG only > EMA200 4H, SHORT only < EMA200 4H
   rsi_min: 40.0
   rsi_max: 60.0
   loss_cooldown_bars: 8            # block re-entry for 8 closed 1H bars after a losing trade
   breakout_4h:
     enabled: true                  # Lapis 2A: uncorrelated 4H Donchian breakout sleeve
+    allow_short: false             # R2-C: disable Breakout-SHORT (keep Pullback-SHORT)
     lookback_bars_4h: 20
     sl_atr_4h_mult: 2.0
-    tp_r_multiple: 2.5
+    tp_r_multiple: 1.5
     max_hold_bars_1h: 48
     breakeven_trigger_r: 1.0
 

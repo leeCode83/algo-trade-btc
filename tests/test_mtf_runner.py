@@ -85,11 +85,13 @@ def test_lapis_1_config_loads_loss_cooldown_and_tp_maker() -> None:
     assert cfg.sl_atr_mult == pytest.approx(2.5)
     assert cfg.sl_timeframe == "4h"
     assert cfg.sl_atr_4h_mult == pytest.approx(1.5)
-    assert cfg.tp_r_multiple == pytest.approx(3.0)
+    assert cfg.tp_r_multiple == pytest.approx(1.5)
+    assert cfg.macro_ema200_filter is True
     assert cfg.breakout_4h.enabled is True
+    assert cfg.breakout_4h.allow_short is False
     assert cfg.breakout_4h.lookback_bars_4h == 20
     assert cfg.breakout_4h.sl_atr_4h_mult == pytest.approx(2.0)
-    assert cfg.breakout_4h.tp_r_multiple == pytest.approx(2.5)
+    assert cfg.breakout_4h.tp_r_multiple == pytest.approx(1.5)
 
 
 def test_loss_cooldown_blocks_immediate_reentry_after_loss() -> None:
@@ -276,3 +278,42 @@ def test_partial_tp_locks_half_at_1r_and_moves_sl_to_breakeven() -> None:
     )
     assert len(trades_ptp) >= 1
     assert any(0.4 < t.gross_r < 0.6 for t in trades_ptp)
+
+
+def test_breakout_allow_short_false_blocks_short_breakouts() -> None:
+    df_1h, funding_1h, df_4h, funding_4h, warmup_end = _make_synthetic_uptrend_pullback_data()
+    # Flip 4H and 1H into downtrend so only SHORT signals could fire.
+    for col in ("open", "high", "low", "close"):
+        df_1h[col] = 50000.0 - df_1h[col]
+        df_4h[col] = 50000.0 - df_4h[col]
+    # Swap high/low after negation so high >= low remains valid.
+    df_1h["high"], df_1h["low"] = df_1h["low"].copy(), df_1h["high"].copy()
+    df_4h["high"], df_4h["low"] = df_4h["low"].copy(), df_4h["high"].copy()
+
+    cm = BacktestCostModel(
+        fee_rate_maker=0.0,
+        fee_rate_taker=0.0,
+        slippage_bps_per_side=3.0,
+        entry_slippage_bps=0.0,
+        exit_slippage_bps=3.0,
+        tp_slippage_bps=0.0,
+        taker_latency_ms=300,
+        risk_per_trade_pct=0.005,
+        initial_capital=1000.0,
+    )
+    bo_no_short = Breakout4HConfig(enabled=True, allow_short=False, lookback_bars_4h=20)
+    trades, _ = run_mtf_simulation(
+        df_1h,
+        funding_1h,
+        df_4h,
+        funding_4h,
+        warmup_end=warmup_end,
+        cost_model=cm,
+        sl_timeframe="4h",
+        sl_atr_4h_mult=1.5,
+        rsi_min=99.0,  # disable 1H pullback so only Breakout 4H could fire
+        rsi_max=100.0,
+        breakout_4h=bo_no_short,
+        macro_ema200_filter=True,
+    )
+    assert len(trades) == 0
