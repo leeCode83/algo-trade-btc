@@ -49,7 +49,7 @@ mtf_strategy:
   sl_atr_mult: 2.5
   sl_timeframe: "4h"               # Lapis 2B: scale SL using closed 4H ATR(14)
   sl_atr_4h_mult: 1.5              # stays inside 1.5x-2.5x ATR rule (todo 5.4)
-  tp_r_multiple: 1.5
+  tp_r_multiple: 1.0
   max_hold_bars_1h: 32
   breakeven_trigger_r: 1.0
   partial_tp_enabled: false
@@ -65,7 +65,7 @@ mtf_strategy:
     allow_short: false             # R2-C: disable Breakout-SHORT (keep Pullback-SHORT)
     lookback_bars_4h: 20
     sl_atr_4h_mult: 2.0
-    tp_r_multiple: 1.5
+    tp_r_multiple: 1.0
     max_hold_bars_1h: 48
     breakeven_trigger_r: 1.0
   mean_rev_1h:
