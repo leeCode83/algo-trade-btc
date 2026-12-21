@@ -134,6 +134,7 @@ class MtfStrategyConfig:
     rsi_min: float = 40.0
     rsi_max: float = 60.0
     loss_cooldown_bars: int = 8
+    unblock_funding_when_disabled: bool = False
     breakout_4h: Breakout4HConfig = field(default_factory=Breakout4HConfig)
     mean_rev_1h: MeanRev1HConfig = field(default_factory=MeanRev1HConfig)
     funding_squeeze_1h: FundingSqueeze1HConfig = field(default_factory=FundingSqueeze1HConfig)
@@ -204,6 +205,7 @@ def load_mtf_strategy_config(config_path: Path = DEFAULT_CONFIG_PATH) -> MtfStra
         rsi_min=float(cfg.get("rsi_min", 40.0)),
         rsi_max=float(cfg.get("rsi_max", 60.0)),
         loss_cooldown_bars=int(cfg.get("loss_cooldown_bars", 8)),
+        unblock_funding_when_disabled=bool(cfg.get("unblock_funding_when_disabled", False)),
         breakout_4h=breakout,
         mean_rev_1h=mean_rev,
         funding_squeeze_1h=funding_sq,
@@ -367,6 +369,7 @@ def run_mtf_simulation(
     rsi_min: float = 40.0,
     rsi_max: float = 60.0,
     loss_cooldown_bars: int = 8,
+    unblock_funding_when_disabled: bool = False,
     breakout_4h: Breakout4HConfig | None = None,
     mean_rev_1h: MeanRev1HConfig | None = None,
     funding_squeeze_1h: FundingSqueeze1HConfig | None = None,
@@ -379,7 +382,11 @@ def run_mtf_simulation(
     bo_cfg = breakout_4h if breakout_4h is not None else Breakout4HConfig(enabled=False)
 
     sensors_4h = compute_regime_sensors(df_4h, funding_4h)
-    active_4h = apply_regime_hysteresis(classify_regime_series(sensors_4h))
+    fs_enabled = funding_squeeze_1h is not None and funding_squeeze_1h.enabled
+    funding_extreme_enabled = not (unblock_funding_when_disabled and not fs_enabled)
+    active_4h = apply_regime_hysteresis(
+        classify_regime_series(sensors_4h, funding_extreme_enabled=funding_extreme_enabled)
+    )
 
     # Shift Donchian extremes by 1 closed 4H bar so breakout comparisons have 0 look-ahead.
     lb = bo_cfg.lookback_bars_4h
@@ -717,6 +724,7 @@ def main() -> None:
         rsi_min=mtf_cfg.rsi_min,
         rsi_max=mtf_cfg.rsi_max,
         loss_cooldown_bars=mtf_cfg.loss_cooldown_bars,
+        unblock_funding_when_disabled=mtf_cfg.unblock_funding_when_disabled,
         breakout_4h=mtf_cfg.breakout_4h,
         mean_rev_1h=mtf_cfg.mean_rev_1h,
         funding_squeeze_1h=mtf_cfg.funding_squeeze_1h,

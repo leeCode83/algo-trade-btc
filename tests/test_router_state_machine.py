@@ -91,3 +91,32 @@ def test_emergency_exits_have_zero_hysteresis() -> None:
     assert is_immediate_exit_required(stop_loss_hit=True, kill_switch_hit=False) is True
     assert is_immediate_exit_required(stop_loss_hit=False, kill_switch_hit=True) is True
     assert is_immediate_exit_required(stop_loss_hit=False, kill_switch_hit=False) is False
+
+
+def test_funding_extreme_disabled_unblocks_trending_but_keeps_chaos() -> None:
+    # Extreme low/high funding no longer blocks strong uptrend when disabled.
+    assert (
+        classify_regime_bar(
+            _row(funding_pct_180d=0.05, adx_14=30.0),
+            Regime.RANGING,
+            funding_extreme_enabled=False,
+        )
+        == Regime.TRENDING
+    )
+    assert (
+        classify_regime_bar(
+            _row(funding_pct_180d=0.95, adx_14=30.0),
+            Regime.RANGING,
+            funding_extreme_enabled=False,
+        )
+        == Regime.TRENDING
+    )
+    # HIGH_VOL_CHAOS still takes #1 priority (NO_TRADE).
+    assert (
+        classify_regime_bar(
+            _row(atr_zscore=2.5, funding_pct_180d=0.95, adx_14=30.0),
+            Regime.TRENDING,
+            funding_extreme_enabled=False,
+        )
+        == Regime.HIGH_VOL_CHAOS
+    )

@@ -37,6 +37,7 @@ def classify_regime_bar(
     adx_trending_min: float = 25.0,
     adx_ranging_max: float = 20.0,
     chop_ranging_min: float = 61.8,
+    funding_extreme_enabled: bool = True,
 ) -> Regime:
     """Classify one closed 4H bar into exactly one Regime with strict priority order.
 
@@ -52,9 +53,10 @@ def classify_regime_bar(
     if atr_zscore >= chaos_atr_zscore or (atr_ma50 > 0 and atr_14 > chaos_atr_ratio * atr_ma50):
         return Regime.HIGH_VOL_CHAOS
 
-    funding_pct = float(row["funding_pct_180d"])
-    if funding_pct < funding_low_pct or funding_pct > funding_high_pct:
-        return Regime.FUNDING_EXTREME
+    if funding_extreme_enabled:
+        funding_pct = float(row["funding_pct_180d"])
+        if funding_pct < funding_low_pct or funding_pct > funding_high_pct:
+            return Regime.FUNDING_EXTREME
 
     adx = float(row["adx_14"])
     ema20 = float(row["ema_20"])
@@ -76,11 +78,14 @@ def classify_regime_series(
     sensors: pd.DataFrame,
     *,
     initial_regime: Regime = Regime.RANGING,
+    funding_extreme_enabled: bool = True,
 ) -> pd.Series:
     """Map every row in ``sensors`` sequentially to exactly one valid Regime value."""
     current = initial_regime
     regimes: list[str] = []
     for _, row in sensors.iterrows():
-        current = classify_regime_bar(row, current)
+        current = classify_regime_bar(
+            row, current, funding_extreme_enabled=funding_extreme_enabled
+        )
         regimes.append(current.value)
     return pd.Series(regimes, index=sensors.index, name="candidate_regime")
