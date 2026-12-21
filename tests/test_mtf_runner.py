@@ -240,3 +240,39 @@ def test_touch_limit_fill_mode_misses_unreached_entries() -> None:
         sl_atr_4h_mult=1.5,
     )
     assert len(trades) == 0
+
+
+def test_partial_tp_locks_half_at_1r_and_moves_sl_to_breakeven() -> None:
+    df_1h, funding_1h, df_4h, funding_4h, warmup_end = _make_synthetic_uptrend_pullback_data()
+    mask_post = df_1h["timestamp"] >= warmup_end
+    post_idx = np.flatnonzero(mask_post.to_numpy())
+    # Push highs up enough to hit +1.0R partial TP cleanly, then dip back to BE on later bars.
+    df_1h.loc[post_idx[1::4], "high"] = df_1h.loc[post_idx[1::4], "open"] + 400.0
+    df_1h.loc[post_idx[2::4], "low"] = df_1h.loc[post_idx[2::4], "open"] - 120.0
+
+    cm = BacktestCostModel(
+        fee_rate_maker=0.0,
+        fee_rate_taker=0.0,
+        slippage_bps_per_side=3.0,
+        entry_slippage_bps=0.0,
+        exit_slippage_bps=3.0,
+        tp_slippage_bps=0.0,
+        taker_latency_ms=300,
+        risk_per_trade_pct=0.005,
+        initial_capital=1000.0,
+    )
+    trades_ptp, _ = run_mtf_simulation(
+        df_1h,
+        funding_1h,
+        df_4h,
+        funding_4h,
+        warmup_end=warmup_end,
+        cost_model=cm,
+        sl_timeframe="4h",
+        sl_atr_4h_mult=1.5,
+        partial_tp_enabled=True,
+        partial_tp_r=1.0,
+        partial_tp_fraction=0.5,
+    )
+    assert len(trades_ptp) >= 1
+    assert any(0.4 < t.gross_r < 0.6 for t in trades_ptp)

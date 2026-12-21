@@ -91,6 +91,9 @@ class MtfStrategyConfig:
     tp_r_multiple: float = 3.0
     max_hold_bars_1h: int = 32
     breakeven_trigger_r: float = 1.0
+    partial_tp_enabled: bool = False
+    partial_tp_r: float = 1.0
+    partial_tp_fraction: float = 0.5
     rsi_min: float = 40.0
     rsi_max: float = 60.0
     loss_cooldown_bars: int = 8
@@ -99,6 +102,12 @@ class MtfStrategyConfig:
     def __post_init__(self) -> None:
         if self.sl_timeframe not in ("1h", "4h"):
             raise ValueError(f"sl_timeframe must be '1h' or '4h', got {self.sl_timeframe!r}")
+        if not (0.0 < self.partial_tp_fraction < 1.0):
+            raise ValueError(
+                f"partial_tp_fraction must be in (0, 1), got {self.partial_tp_fraction}"
+            )
+        if self.partial_tp_r <= 0:
+            raise ValueError(f"partial_tp_r must be > 0, got {self.partial_tp_r}")
         if self.loss_cooldown_bars < 0:
             raise ValueError(
                 f"loss_cooldown_bars must be >= 0, got {self.loss_cooldown_bars}"
@@ -127,6 +136,9 @@ def load_mtf_strategy_config(config_path: Path = DEFAULT_CONFIG_PATH) -> MtfStra
         tp_r_multiple=float(cfg.get("tp_r_multiple", 3.0)),
         max_hold_bars_1h=int(cfg.get("max_hold_bars_1h", 32)),
         breakeven_trigger_r=float(cfg.get("breakeven_trigger_r", 1.0)),
+        partial_tp_enabled=bool(cfg.get("partial_tp_enabled", False)),
+        partial_tp_r=float(cfg.get("partial_tp_r", 1.0)),
+        partial_tp_fraction=float(cfg.get("partial_tp_fraction", 0.5)),
         rsi_min=float(cfg.get("rsi_min", 40.0)),
         rsi_max=float(cfg.get("rsi_max", 60.0)),
         loss_cooldown_bars=int(cfg.get("loss_cooldown_bars", 8)),
@@ -233,6 +245,9 @@ def run_mtf_simulation(
     tp_r_multiple: float = 3.0,
     max_hold_bars_1h: int = 32,
     breakeven_trigger_r: float = 1.0,
+    partial_tp_enabled: bool = False,
+    partial_tp_r: float = 1.0,
+    partial_tp_fraction: float = 0.5,
     rsi_min: float = 40.0,
     rsi_max: float = 60.0,
     loss_cooldown_bars: int = 8,
@@ -279,8 +294,11 @@ def run_mtf_simulation(
     open_side: str | None = None
     open_entry_time: pd.Timestamp | None = None
     open_sl = open_tp = open_be = open_entry = open_ef = open_r = 0.0
+    open_ptp = 0.0
     open_idx = 0
     open_hold_bars = max_hold_bars_1h
+    partial_taken = False
+    leg1_gross_r = leg1_fund_r = leg1_slip_r = 0.0
     cooldown_until_idx = -1
 
     mask_after = merged["timestamp"] >= warmup_end
@@ -295,6 +313,35 @@ def run_mtf_simulation(
         nts = pd.Timestamp(nb["timestamp"])
 
         if open_side is not None and open_entry_time is not None:
+            direction = 1.0 if open_side == "LONG" else -1.0
+            # Check conservative SL vs partial TP first when partial TP has not yet been taken.
+            if partial_tp_enabled and not partial_taken:
+                ptp_reason, ptp_raw = resolve_intrabar_exit(
+                    side=open_side,  # type: ignore[arg-type]
+                    bar_open=float(nb["open"]),
+                    bar_high=float(nb["high"]),
+                    bar_low=float(nb["low"]),
+                    stop_loss=open_sl,
+                    take_profit=open_ptp,
+                )
+                if ptp_reason == "TP" and ptp_raw is not None:
+                    ef_p = apply_taker_slippage(
+                        ptp_raw,
+                        side=open_side,  # type: ignore[arg-type]
+                        is_entry=False,
+                        slippage_bps=cost_model.effective_tp_slippage_bps,
+                    )
+                    leg1_gross_r = direction * (ptp_raw - open_entry) / open_r
+                    leg1_slip_r = -(abs(open_ef - open_entry) + abs(ef_p - ptp_raw)) / open_r
+                    fund_p = float(funding_arr[open_idx + 1 : i + 2].sum())
+                    leg1_fund_r = -direction * fund_p * (open_entry / open_r)
+                    partial_taken = True
+                    open_sl = (
+                        max(open_sl, open_entry)
+                        if open_side == "LONG"
+                        else min(open_sl, open_entry)
+                    )
+
             reason, raw_exit = resolve_intrabar_exit(
                 side=open_side,  # type: ignore[arg-type]
                 bar_open=float(nb["open"]),
@@ -321,11 +368,20 @@ def run_mtf_simulation(
                     is_entry=False,
                     slippage_bps=exit_slip_bps,
                 )
-                direction = 1.0 if open_side == "LONG" else -1.0
-                gross_r = direction * (raw_exit - open_entry) / open_r
-                slip_r = -(abs(open_ef - open_entry) + abs(ef - raw_exit)) / open_r
+                leg2_gross_r = direction * (raw_exit - open_entry) / open_r
+                leg2_slip_r = -(abs(open_ef - open_entry) + abs(ef - raw_exit)) / open_r
                 fund_sum = float(funding_arr[open_idx + 1 : i + 2].sum())
-                fund_r = -direction * fund_sum * (open_entry / open_r)
+                leg2_fund_r = -direction * fund_sum * (open_entry / open_r)
+                if partial_taken:
+                    w1 = partial_tp_fraction
+                    w2 = 1.0 - w1
+                    gross_r = w1 * leg1_gross_r + w2 * leg2_gross_r
+                    slip_r = w1 * leg1_slip_r + w2 * leg2_slip_r
+                    fund_r = w1 * leg1_fund_r + w2 * leg2_fund_r
+                else:
+                    gross_r = leg2_gross_r
+                    slip_r = leg2_slip_r
+                    fund_r = leg2_fund_r
                 net_r = gross_r + fund_r + slip_r
                 trades.append(
                     TradeRecord(
@@ -343,6 +399,7 @@ def run_mtf_simulation(
                     cooldown_until_idx = (i + 1) + loss_cooldown_bars
                 open_side = None
                 open_entry_time = None
+                partial_taken = False
             else:
                 if open_side == "LONG" and float(nb["high"]) >= open_be:
                     open_sl = max(open_sl, open_entry)
@@ -403,14 +460,17 @@ def run_mtf_simulation(
             )
             open_r = chosen_r
             open_hold_bars = chosen_hold
+            partial_taken = False
             if side == "LONG":
                 open_sl = open_entry - open_r
                 open_tp = open_entry + open_r * chosen_tp_r
                 open_be = open_entry + open_r * chosen_be_r
+                open_ptp = open_entry + open_r * partial_tp_r
             else:
                 open_sl = open_entry + open_r
                 open_tp = open_entry - open_r * chosen_tp_r
                 open_be = open_entry - open_r * chosen_be_r
+                open_ptp = open_entry - open_r * partial_tp_r
 
     total_hours = max(1.0, float(len(merged) - start_idx))
     report = build_diagnostic_report(
@@ -522,6 +582,9 @@ def main() -> None:
         tp_r_multiple=mtf_cfg.tp_r_multiple,
         max_hold_bars_1h=mtf_cfg.max_hold_bars_1h,
         breakeven_trigger_r=mtf_cfg.breakeven_trigger_r,
+        partial_tp_enabled=mtf_cfg.partial_tp_enabled,
+        partial_tp_r=mtf_cfg.partial_tp_r,
+        partial_tp_fraction=mtf_cfg.partial_tp_fraction,
         rsi_min=mtf_cfg.rsi_min,
         rsi_max=mtf_cfg.rsi_max,
         loss_cooldown_bars=mtf_cfg.loss_cooldown_bars,

@@ -29,7 +29,10 @@ def test_build_sensitivity_variants_generates_32_oat_variants() -> None:
             for k, val in base_dict["breakout_4h"].items():
                 if k != sub_key:
                     assert v_dict["breakout_4h"][k] == val
-            assert v_dict["breakout_4h"][sub_key] != val or v.perturbed_value == v.base_value
+            assert (
+                v_dict["breakout_4h"][sub_key] != base_dict["breakout_4h"][sub_key]
+                or v.perturbed_value == v.base_value
+            )
         else:
             assert v_dict["breakout_4h"] == base_dict["breakout_4h"]
             for k, val in base_dict.items():
