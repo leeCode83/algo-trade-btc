@@ -7,6 +7,8 @@ from typing import Any
 
 import numpy as np
 
+from algo_trade_btc.risk.sizing import HARD_MAX_RISK_FRACTION
+
 
 def _max_drawdown_pct(net_rs: np.ndarray, risk_per_trade_pct: float) -> float:
     equity_curve = 1.0 + np.cumsum(net_rs * risk_per_trade_pct)
@@ -26,9 +28,10 @@ def run_monte_carlo_dd95(
     """Shuffle OOS trade order ``iterations`` times and compute dd50, dd95, dd99."""
     if iterations < 1000:
         raise ValueError(f"iterations must be >= 1000 for todo 6.3, got {iterations}")
-    if not (0.0 < risk_per_trade_pct <= 0.01):
+    if not (0.0 < risk_per_trade_pct <= HARD_MAX_RISK_FRACTION):
         raise ValueError(
-            f"risk_per_trade_pct must be in (0, 0.01], got {risk_per_trade_pct}"
+            f"risk_per_trade_pct must be in (0, {HARD_MAX_RISK_FRACTION}], "
+            f"got {risk_per_trade_pct}"
         )
 
     values = np.array(net_rs, dtype="float64")

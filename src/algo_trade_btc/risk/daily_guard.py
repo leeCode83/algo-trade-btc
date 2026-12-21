@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 DEFAULT_MAX_TRADES_PER_DAY = 5  # User override from original 1-3 recommendation.
-DEFAULT_MAX_DAILY_LOSS_PCT = 0.03
+# 2x 1R (at 1R = 3.0%) so a single Stop-Loss does not immediately trigger a 24h cooldown.
+DEFAULT_MAX_DAILY_LOSS_PCT = 0.06
 DEFAULT_DAILY_LOSS_COOLDOWN_HOURS = 24
 DEFAULT_CONSECUTIVE_LOSS_LIMIT = 4
 DEFAULT_CONSECUTIVE_LOSS_COOLDOWN_HOURS = 6
@@ -43,7 +44,7 @@ def evaluate_daily_trade_permission(
         )
 
     recent_pnl = sum(pnl for ts, pnl in state.trade_pnls if ts >= window_start)
-    if recent_pnl <= -max_daily_loss_pct:
+    if round(recent_pnl, 12) <= -round(max_daily_loss_pct, 12):
         return (
             False,
             f"Daily loss limit reached "
@@ -76,7 +77,7 @@ def record_trade_outcome(
     rolling_loss_pnl = sum(pnl for ts, pnl in state.trade_pnls if ts >= window_start)
 
     new_cooldown: pd.Timestamp | None = None
-    if rolling_loss_pnl <= -max_daily_loss_pct:
+    if round(rolling_loss_pnl, 12) <= -round(max_daily_loss_pct, 12):
         new_cooldown = trade_ts + pd.Timedelta(hours=daily_loss_cooldown_hours)
     elif state.consecutive_losses >= consecutive_loss_limit:
         new_cooldown = trade_ts + pd.Timedelta(hours=consecutive_loss_cooldown_hours)

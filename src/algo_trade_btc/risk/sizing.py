@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-HARD_MAX_RISK_FRACTION = 0.01
+# Micro-capital Long-only override (todo-optimasi 1.1): cap initial 1R risk at 3.0%.
+HARD_MAX_RISK_FRACTION = 0.03
 
 
 def calculate_position_size_usd(
@@ -14,7 +15,7 @@ def calculate_position_size_usd(
 ) -> float:
     """Compute notional position size in USD using ``(equity * f) / sl_distance_pct``.
 
-    Guarantees projected loss at Stop-Loss does not exceed ``max_risk_fraction`` (<= 1.0%)
+    Guarantees projected loss at Stop-Loss does not exceed ``max_risk_fraction`` (<= 3.0%)
     of active equity before extreme slippage.
     """
     if equity_usd <= 0:

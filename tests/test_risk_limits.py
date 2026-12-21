@@ -20,24 +20,28 @@ def _ts(hour: int) -> pd.Timestamp:
     return pd.Timestamp("2022-01-01", tz="UTC") + pd.Timedelta(hours=hour)
 
 
-def test_1r_sizing_0_5_pct_and_1_pct_stay_within_cap() -> None:
+def test_1r_sizing_up_to_3_pct_stays_within_cap() -> None:
     size_half = calculate_position_size_usd(
         equity_usd=1000.0, risk_fraction=0.005, sl_distance_pct=0.02
     )
     assert size_half == pytest.approx(250.0)
-    assert (size_half * 0.02) / 1000.0 <= 0.01
+    assert (size_half * 0.02) / 1000.0 <= 0.03
 
-    size_full = calculate_position_size_usd(
-        equity_usd=1000.0, risk_fraction=0.01, sl_distance_pct=0.02
+    size_three_pct = calculate_position_size_usd(
+        equity_usd=100.0, risk_fraction=0.03, sl_distance_pct=0.02
     )
-    assert size_full == pytest.approx(500.0)
-    assert (size_full * 0.02) / 1000.0 == pytest.approx(0.01)
+    assert size_three_pct == pytest.approx(150.0)
+    assert (size_three_pct * 0.02) / 100.0 == pytest.approx(0.03)
 
 
-def test_1r_sizing_rejects_above_1_pct() -> None:
+def test_1r_sizing_rejects_above_3_pct_or_custom_cap() -> None:
     with pytest.raises(ValueError, match="safe bounds"):
         calculate_position_size_usd(
-            equity_usd=1000.0, risk_fraction=0.011, sl_distance_pct=0.02
+            equity_usd=100.0, risk_fraction=0.031, sl_distance_pct=0.02
+        )
+    with pytest.raises(ValueError, match="safe bounds"):
+        calculate_position_size_usd(
+            equity_usd=100.0, risk_fraction=0.021, sl_distance_pct=0.02, max_risk_fraction=0.02
         )
 
 
@@ -146,16 +150,31 @@ def test_daily_guard_enforces_user_override_5_trades_per_24h() -> None:
     assert "5/5" in reason
 
 
-def test_daily_guard_rejects_3_1_pct_loss_and_pauses_24h() -> None:
+def test_daily_guard_allows_single_3_pct_sl_and_pauses_24h_after_6_pct_loss() -> None:
     state = DailyRiskState()
+    # One full 3.0% Stop-Loss (even with minor slippage) must NOT trigger 24h cooldown.
     record_trade_outcome(state, _ts(0), -0.031)
+    allowed_after_one, _ = evaluate_daily_trade_permission(state, _ts(1))
+    assert allowed_after_one is True
 
+    # A second Stop-Loss reaching <= -6.0% within 24h triggers the 24h cooldown.
+    record_trade_outcome(state, _ts(2), -0.029)
     allowed_during, reason = evaluate_daily_trade_permission(state, _ts(12))
     assert allowed_during is False
     assert "Cooldown" in reason
 
-    allowed_after, _ = evaluate_daily_trade_permission(state, _ts(25))
+    allowed_after, _ = evaluate_daily_trade_permission(state, _ts(27))
     assert allowed_after is True
+
+
+def test_daily_guard_respects_custom_3_pct_limit() -> None:
+    state = DailyRiskState()
+    record_trade_outcome(state, _ts(0), -0.031, max_daily_loss_pct=0.03)
+    allowed_during, reason = evaluate_daily_trade_permission(
+        state, _ts(12), max_daily_loss_pct=0.03
+    )
+    assert allowed_during is False
+    assert "Cooldown" in reason
 
 
 def test_daily_guard_pauses_6h_after_4_consecutive_losses() -> None:

@@ -9,6 +9,8 @@ from typing import Literal
 
 import pandas as pd
 
+from algo_trade_btc.risk.sizing import HARD_MAX_RISK_FRACTION
+
 Side = Literal["LONG", "SHORT"]
 
 
@@ -64,9 +66,10 @@ def build_diagnostic_report(
     """Aggregate closed trades into the 8-metric diagnostic report."""
     if total_hours <= 0:
         raise ValueError(f"total_hours must be > 0, got {total_hours}")
-    if not (0.0 < risk_per_trade_pct <= 0.01):
+    if not (0.0 < risk_per_trade_pct <= HARD_MAX_RISK_FRACTION):
         raise ValueError(
-            f"risk_per_trade_pct must be in (0, 0.01], got {risk_per_trade_pct}"
+            f"risk_per_trade_pct must be in (0, {HARD_MAX_RISK_FRACTION}], "
+            f"got {risk_per_trade_pct}"
         )
 
     gross_r = float(sum(t.gross_r for t in trades))
