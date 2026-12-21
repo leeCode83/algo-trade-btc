@@ -511,6 +511,8 @@ def run_mtf_simulation(
                         funding_r=fund_r,
                         slippage_r=slip_r,
                         net_r=net_r,
+                        entry_price=open_entry,
+                        sl_distance_pct=(open_r / open_entry) if open_entry > 0 else None,
                     )
                 )
                 # Prevent immediate whipsaw re-entry into an unstable move after a loss.

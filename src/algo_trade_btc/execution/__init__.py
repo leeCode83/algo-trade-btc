@@ -18,6 +18,7 @@ from algo_trade_btc.execution.scaling import (
     scale_size,
     unscale_price,
     unscale_size,
+    validate_min_order_constraints,
 )
 
 __all__ = [
@@ -33,5 +34,6 @@ __all__ = [
     "unscale_price",
     "unscale_size",
     "validate_margin_settings",
+    "validate_min_order_constraints",
     "verify_position_margin",
 ]

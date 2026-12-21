@@ -25,6 +25,8 @@ class TradeRecord:
     funding_r: float
     slippage_r: float
     net_r: float
+    entry_price: float | None = None
+    sl_distance_pct: float | None = None
 
     def __post_init__(self) -> None:
         if self.side not in ("LONG", "SHORT"):

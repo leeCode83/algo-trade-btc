@@ -84,3 +84,23 @@ def unscale_size(scaled_size: int, spec: MarketSpec) -> Decimal:
     if isinstance(scaled_size, bool) or not isinstance(scaled_size, int) or scaled_size <= 0:
         raise ValueError(f"scaled_size must be a positive int, got {scaled_size!r}")
     return Decimal(scaled_size) * (Decimal(10) ** -spec.size_decimals)
+
+
+def validate_min_order_constraints(
+    raw_notional_usd: NumericInput,
+    entry_price: NumericInput,
+    spec: MarketSpec,
+) -> tuple[int, Decimal]:
+    """Scale raw USD notional into Lighter base lots and enforce min base & quote limits."""
+    dec_notional = _to_positive_decimal(raw_notional_usd, "raw_notional_usd")
+    dec_price = _to_positive_decimal(entry_price, "entry_price")
+    raw_base = dec_notional / dec_price
+    scaled_size = scale_size(raw_base, spec, rounding=ROUND_DOWN, enforce_min=True)
+    actual_base = unscale_size(scaled_size, spec)
+    actual_notional = actual_base * dec_price
+    if actual_notional < spec.min_quote_amount:
+        raise ValueError(
+            f"Order notional {actual_notional:.4f} USDC is below min_quote_amount "
+            f"{spec.min_quote_amount} for {spec.symbol}"
+        )
+    return scaled_size, actual_notional
