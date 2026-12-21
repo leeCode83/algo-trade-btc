@@ -11,6 +11,10 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from algo_trade_btc.backtest.compounded import (
+    format_compounded_report,
+    simulate_compounded_equity,
+)
 from algo_trade_btc.backtest.costs import (
     DEFAULT_CONFIG_PATH,
     BacktestCostModel,
@@ -27,7 +31,10 @@ from algo_trade_btc.backtest.metrics import (
     format_consistency_report,
     format_diagnostic_report,
 )
-from algo_trade_btc.backtest.monte_carlo import run_monte_carlo_dd95
+from algo_trade_btc.backtest.monte_carlo import (
+    run_compounded_monte_carlo,
+    run_monte_carlo_dd95,
+)
 from algo_trade_btc.backtest.sample_check import (
     DEFAULT_EXPERIMENT_LOG,
     DEFAULT_PROCESSED_DIR,
@@ -38,6 +45,7 @@ from algo_trade_btc.backtest.sample_check import (
 )
 from algo_trade_btc.backtest.walk_forward import _filter_window_trades, compute_trade_metrics
 from algo_trade_btc.data.splits import DEFAULT_SPLITS_PATH, load_split_config
+from algo_trade_btc.risk import load_drawdown_throttle_config, load_hwm_reserve_ratio
 from algo_trade_btc.router import (
     Regime,
     apply_regime_hysteresis,
@@ -683,6 +691,8 @@ def main() -> None:
     split_cfg = load_split_config()
     cost_model = load_cost_model()
     mtf_cfg = load_mtf_strategy_config()
+    reserve_ratio = load_hwm_reserve_ratio()
+    throttle_cfg = load_drawdown_throttle_config()
 
     trades, diag = run_mtf_simulation(
         df_1h,
@@ -711,6 +721,26 @@ def main() -> None:
     )
     sample = evaluate_sample_adequacy(trades)
     consistency = compute_consistency_metrics(trades)
+    research_years = (
+        pd.Timestamp(split_cfg["outer"]["research_end"]) - warmup_end
+    ).total_seconds() / (365.25 * 86400.0)
+    compounded = simulate_compounded_equity(
+        [t.net_r for t in trades],
+        initial_capital=cost_model.initial_capital,
+        risk_per_trade_pct=cost_model.risk_per_trade_pct,
+        years=max(1.0 / 365.0, research_years),
+        reserve_ratio=reserve_ratio,
+        throttle_config=throttle_cfg,
+    )
+    compounded_mc = run_compounded_monte_carlo(
+        [t.net_r for t in trades],
+        risk_per_trade_pct=cost_model.risk_per_trade_pct,
+        initial_capital=cost_model.initial_capital,
+        reserve_ratio=reserve_ratio,
+        throttle_config=throttle_cfg,
+        iterations=2000,
+        seed=42,
+    )
     wf = evaluate_mtf_walk_forward(
         trades, split_cfg, risk_per_trade_pct=cost_model.risk_per_trade_pct
     )
@@ -738,9 +768,13 @@ def main() -> None:
             "params": {
                 "cost_model": asdict(cost_model),
                 "mtf_strategy": asdict(mtf_cfg),
+                "hwm_reserve_ratio": reserve_ratio,
+                "drawdown_throttle": asdict(throttle_cfg),
             },
             "diagnostics": diag.__dict__,
             "consistency": asdict(consistency),
+            "compounded": asdict(compounded),
+            "compounded_mc_2000": compounded_mc,
             "todo_6_1": sample.__dict__,
             "todo_6_2": wf,
             "todo_6_3": mc,
@@ -749,6 +783,13 @@ def main() -> None:
 
     print(f"Trial ID: {tid}")
     print(format_diagnostic_report(diag))
+    print(format_compounded_report(compounded))
+    print(
+        f"Compounded MC2000: status={'PASS' if compounded_mc['passed'] else 'FAIL'} "
+        f"dd50={compounded_mc['dd50_pct']}% dd95={compounded_mc['dd95_pct']}% "
+        f"P(DD>=50%)={compounded_mc['prob_dd_ge_50_pct']}% "
+        f"MedEnd={compounded_mc['median_final_equity']:.2f} USDC"
+    )
     print(format_consistency_report(consistency))
     print(
         f"Sample 6.1: status={'PASS' if sample.passed else 'FAIL'} total={sample.total_trades} "

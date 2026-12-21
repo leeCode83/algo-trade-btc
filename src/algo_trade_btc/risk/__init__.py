@@ -1,6 +1,11 @@
 """Position sizing, leverage/margin limits, HWM ratchet, and drawdown controls."""
 
-from algo_trade_btc.risk.compounding import HwmRatchetState, apply_hwm_ratchet
+from algo_trade_btc.risk.compounding import (
+    HwmRatchetState,
+    apply_hwm_ratchet,
+    load_hwm_reserve_ratio,
+    step_hwm_ratchet_trade,
+)
 from algo_trade_btc.risk.daily_guard import (
     DailyRiskState,
     evaluate_daily_trade_permission,
@@ -8,16 +13,25 @@ from algo_trade_btc.risk.daily_guard import (
 )
 from algo_trade_btc.risk.limits import validate_order_risk_limits
 from algo_trade_btc.risk.sizing import calculate_position_size_usd
-from algo_trade_btc.risk.throttle import compute_drawdown_pct, drawdown_risk_multiplier
+from algo_trade_btc.risk.throttle import (
+    DrawdownThrottleConfig,
+    compute_drawdown_pct,
+    drawdown_risk_multiplier,
+    load_drawdown_throttle_config,
+)
 
 __all__ = [
     "DailyRiskState",
+    "DrawdownThrottleConfig",
     "HwmRatchetState",
     "apply_hwm_ratchet",
     "calculate_position_size_usd",
     "compute_drawdown_pct",
     "drawdown_risk_multiplier",
     "evaluate_daily_trade_permission",
+    "load_drawdown_throttle_config",
+    "load_hwm_reserve_ratio",
     "record_trade_outcome",
+    "step_hwm_ratchet_trade",
     "validate_order_risk_limits",
 ]

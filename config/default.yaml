@@ -17,6 +17,13 @@ risk:
   consecutive_loss_limit: 4        # cooldown after 4 consecutive losses
   consecutive_loss_cooldown_hours: 6
   hwm_reserve_ratio: 0.4           # 40% reserved (30%-50%), 60% compounded
+  drawdown_throttle:               # calibrated for 1R = 3.0% micro-capital (todo-optimasi 1.2)
+    step_1_dd: 0.10                # DD < 10% -> 1.00x
+    step_1_mult: 1.00
+    step_2_dd: 0.20                # 10% <= DD < 20% -> 0.75x
+    step_2_mult: 0.75
+    step_3_dd: 0.30                # 20% <= DD < 30% -> 0.50x; DD >= 30% -> 0.00x
+    step_3_mult: 0.50
 
 data:
   source: binance_vision
@@ -43,7 +50,7 @@ backtest:
   tp_slippage_bps: 0.0             # maker Limit reduceOnly Take-Profit on Lighter Standard
   taker_latency_ms: 300            # Lighter Standard taker/cancel latency
   risk_per_trade_pct: 0.03         # 3.0% initial 1R against capital (todo-optimasi 1.1)
-  initial_capital: 1000.0
+  initial_capital: 100.0
 
 mtf_strategy:
   sl_atr_mult: 2.5

@@ -5,13 +5,17 @@ import pytest
 
 from algo_trade_btc.risk import (
     DailyRiskState,
+    DrawdownThrottleConfig,
     HwmRatchetState,
     apply_hwm_ratchet,
     calculate_position_size_usd,
     compute_drawdown_pct,
     drawdown_risk_multiplier,
     evaluate_daily_trade_permission,
+    load_drawdown_throttle_config,
+    load_hwm_reserve_ratio,
     record_trade_outcome,
+    step_hwm_ratchet_trade,
     validate_order_risk_limits,
 )
 
@@ -208,22 +212,46 @@ def test_hwm_ratchet_skims_40_pct_above_new_hwm() -> None:
     ("dd", "expected_mult"),
     [
         (0.0, 1.00),
-        (0.0499, 1.00),
-        (0.05, 0.75),
-        (0.0999, 0.75),
-        (0.10, 0.50),
-        (0.1499, 0.50),
-        (0.15, 0.00),
-        (0.151, 0.00),
+        (0.0999, 1.00),
+        (0.10, 0.75),
+        (0.1999, 0.75),
+        (0.20, 0.50),
+        (0.2999, 0.50),
+        (0.30, 0.00),
+        (0.301, 0.00),
     ],
 )
-def test_drawdown_throttle_steps_and_hard_stop_at_15_1_pct(
+def test_drawdown_throttle_steps_and_hard_stop_at_30_pct(
     dd: float, expected_mult: float
 ) -> None:
     assert drawdown_risk_multiplier(dd) == expected_mult
 
 
-def test_compute_drawdown_pct_15_1_stops_new_trades() -> None:
-    dd = compute_drawdown_pct(current_equity=849.0, hwm_equity=1000.0)
-    assert dd == pytest.approx(0.151)
+def test_drawdown_throttle_supports_custom_5_10_15_schedule_and_loads_yaml() -> None:
+    loaded = load_drawdown_throttle_config()
+    assert loaded == DrawdownThrottleConfig(0.10, 1.00, 0.20, 0.75, 0.30, 0.50)
+    assert load_hwm_reserve_ratio() == pytest.approx(0.4)
+
+    legacy = DrawdownThrottleConfig(0.05, 1.00, 0.10, 0.75, 0.15, 0.50)
+    assert drawdown_risk_multiplier(0.0499, config=legacy) == 1.00
+    assert drawdown_risk_multiplier(0.05, config=legacy) == 0.75
+    assert drawdown_risk_multiplier(0.10, config=legacy) == 0.50
+    assert drawdown_risk_multiplier(0.151, config=legacy) == 0.00
+
+
+def test_step_hwm_ratchet_trade_recovers_without_skim_then_splits_excess() -> None:
+    s0 = HwmRatchetState(hwm_equity=120.0, working_capital=112.0, reserve_capital=8.0)
+    s1 = step_hwm_ratchet_trade(s0, -10.0, reserve_ratio=0.4)
+    assert s1 == HwmRatchetState(hwm_equity=120.0, working_capital=102.0, reserve_capital=8.0)
+
+    # +15 USD puts total at 125 (10 recovery + 5 new excess -> 2 reserved, 3 working).
+    s2 = step_hwm_ratchet_trade(s1, 15.0, reserve_ratio=0.4)
+    assert s2.hwm_equity == pytest.approx(125.0)
+    assert s2.reserve_capital == pytest.approx(10.0)
+    assert s2.working_capital == pytest.approx(115.0)
+
+
+def test_compute_drawdown_pct_30_1_stops_new_trades() -> None:
+    dd = compute_drawdown_pct(current_equity=69.9, hwm_equity=100.0)
+    assert dd == pytest.approx(0.301)
     assert drawdown_risk_multiplier(dd) == 0.0
