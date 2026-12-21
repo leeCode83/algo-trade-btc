@@ -41,7 +41,7 @@ Apply these invariants unless the user gives an explicit written override:
 - **Margin & leverage caps**: enforce Isolated Margin (`marginMode = 1`) and hard leverage ceilings (`<= 3x` Long, `<= 5x` Short) in code, verified by API read-back before opening positions.
 - **Exit protection**: set `reduceOnly = True` on all Stop-Loss and Take-Profit orders; execute Stop-Loss and kill-switch checks immediately (`0` hysteresis).
 - **Honest simulation**: every backtest enforces `T+1` execution (`0` look-ahead), conservative intra-bar ordering (SL before TP when ambiguous), hourly funding payments, and realistic slippage.
-- **Holdout integrity**: keep the final `20%` Holdout split at `0` tuning accesses; evaluate it exactly once after parameters are frozen.
+- **Holdout integrity**: keep the final `20%` Holdout split isolated from parameter selection; per explicit written user override (2026-12-21), allow up to `3` post-revision Holdout checks (`M1–M3`, `max_total_looks = 4` including baseline `trial-014`) strictly as pass/fail gates for frozen candidates that already pass Research targets (`P1–P5`).
 - **Secret hygiene**: load API private keys and tokens exclusively from `.env` (listed in `.gitignore`); confirm `0` secrets are staged before committing.
 
 ## Git & Commit Protocol

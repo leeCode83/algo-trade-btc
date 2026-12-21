@@ -22,6 +22,8 @@ from algo_trade_btc.backtest.metrics import (
     DiagnosticReport,
     TradeRecord,
     build_diagnostic_report,
+    compute_consistency_metrics,
+    format_consistency_report,
     format_diagnostic_report,
 )
 from algo_trade_btc.backtest.monte_carlo import run_monte_carlo_dd95
@@ -515,6 +517,7 @@ def main() -> None:
         breakout_4h=mtf_cfg.breakout_4h,
     )
     sample = evaluate_sample_adequacy(trades)
+    consistency = compute_consistency_metrics(trades)
     wf = evaluate_mtf_walk_forward(
         trades, split_cfg, risk_per_trade_pct=cost_model.risk_per_trade_pct
     )
@@ -544,6 +547,7 @@ def main() -> None:
                 "mtf_strategy": asdict(mtf_cfg),
             },
             "diagnostics": diag.__dict__,
+            "consistency": asdict(consistency),
             "todo_6_1": sample.__dict__,
             "todo_6_2": wf,
             "todo_6_3": mc,
@@ -552,6 +556,7 @@ def main() -> None:
 
     print(f"Trial ID: {tid}")
     print(format_diagnostic_report(diag))
+    print(format_consistency_report(consistency))
     print(
         f"Sample 6.1: status={'PASS' if sample.passed else 'FAIL'} total={sample.total_trades} "
         f"L={sample.long_pct:.2f}% S={sample.short_pct:.2f}% y2022={sample.trades_2022}"

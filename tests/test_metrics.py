@@ -6,6 +6,8 @@ import pytest
 from algo_trade_btc.backtest.metrics import (
     TradeRecord,
     build_diagnostic_report,
+    compute_consistency_metrics,
+    format_consistency_report,
     format_diagnostic_report,
 )
 
@@ -65,3 +67,33 @@ def test_format_diagnostic_report_contains_all_8_lines() -> None:
 def test_trade_record_rejects_inconsistent_net_r() -> None:
     with pytest.raises(ValueError, match="net_r"):
         TradeRecord("LONG", _ts(0), _ts(2), 2.0, -0.1, -0.1, 2.0)
+
+
+def test_compute_consistency_metrics_captures_winrate_concentration_and_tail() -> None:
+    t2022_a = pd.Timestamp("2022-03-01", tz="UTC")
+    t2022_b = pd.Timestamp("2022-04-01", tz="UTC")
+    t2023_a = pd.Timestamp("2023-02-01", tz="UTC")
+    trades = [
+        TradeRecord("LONG", t2022_a, t2022_a + pd.Timedelta(hours=2), 1.0, 0.0, 0.0, 1.0),
+        TradeRecord("LONG", t2022_b, t2022_b + pd.Timedelta(hours=2), -1.0, 0.0, 0.0, -1.0),
+        TradeRecord("SHORT", t2023_a, t2023_a + pd.Timedelta(hours=2), -1.2, 0.0, 0.0, -1.2),
+        TradeRecord(
+            "LONG",
+            t2023_a + pd.Timedelta(days=1),
+            t2023_a + pd.Timedelta(days=1, hours=2),
+            3.2,
+            0.0,
+            0.0,
+            3.2,
+        ),
+    ]
+    c = compute_consistency_metrics(trades)
+    assert c.trades == 4
+    assert c.win_rate_pct == pytest.approx(50.0)
+    assert c.avg_win_r == pytest.approx(2.1)
+    assert c.avg_loss_r == pytest.approx(-1.1)
+    assert c.years_positive == 1
+    assert c.total_years == 2
+    assert c.max_consec_losses == 2
+    assert c.worst_single_loss_r == pytest.approx(-1.2)
+    assert "Win Rate" in format_consistency_report(c)

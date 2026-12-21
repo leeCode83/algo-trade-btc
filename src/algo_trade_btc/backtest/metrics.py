@@ -98,6 +98,110 @@ def build_diagnostic_report(
     )
 
 
+@dataclass(frozen=True)
+class ConsistencyReport:
+    """Trade consistency, profit concentration, and tail-risk metrics (R0)."""
+
+    trades: int
+    win_rate_pct: float
+    avg_win_r: float
+    avg_loss_r: float
+    payoff_ratio: float
+    top25_share_pct: float
+    years_positive: int
+    total_years: int
+    max_single_year_share_pct: float
+    year_r: dict[int, float]
+    max_consec_losses: int
+    worst_single_loss_r: float
+
+
+def compute_consistency_metrics(trades: Sequence[TradeRecord]) -> ConsistencyReport:
+    """Compute win rate, payoff, annual/top-25 concentration, and tail loss metrics."""
+    if not trades:
+        return ConsistencyReport(
+            trades=0,
+            win_rate_pct=0.0,
+            avg_win_r=0.0,
+            avg_loss_r=0.0,
+            payoff_ratio=0.0,
+            top25_share_pct=0.0,
+            years_positive=0,
+            total_years=0,
+            max_single_year_share_pct=0.0,
+            year_r={},
+            max_consec_losses=0,
+            worst_single_loss_r=0.0,
+        )
+
+    net_rs = [t.net_r for t in trades]
+    wins = [r for r in net_rs if r > 0.0]
+    losses = [r for r in net_rs if r < 0.0]
+
+    win_rate_pct = len(wins) / len(net_rs) * 100.0
+    avg_win_r = (sum(wins) / len(wins)) if wins else 0.0
+    avg_loss_r = (sum(losses) / len(losses)) if losses else 0.0
+    payoff = (avg_win_r / abs(avg_loss_r)) if avg_loss_r < 0.0 else 0.0
+
+    total_r = sum(net_rs)
+    top25_sum = sum(sorted(net_rs, reverse=True)[:25])
+    top25_share_pct = (top25_sum / total_r * 100.0) if total_r > 0.0 else 0.0
+
+    by_year: dict[int, float] = {}
+    for t in trades:
+        yr = int(t.entry_time.year)
+        by_year[yr] = by_year.get(yr, 0.0) + t.net_r
+    year_r = {yr: round(val, 2) for yr, val in sorted(by_year.items())}
+    years_positive = sum(1 for val in by_year.values() if val > 0.0)
+    max_yr_share = (
+        max(val / total_r * 100.0 for val in by_year.values())
+        if total_r > 0.0 and by_year
+        else 0.0
+    )
+
+    streak = max_streak = 0
+    for r in net_rs:
+        if r < 0.0:
+            streak += 1
+            if streak > max_streak:
+                max_streak = streak
+        else:
+            streak = 0
+
+    return ConsistencyReport(
+        trades=len(net_rs),
+        win_rate_pct=round(win_rate_pct, 2),
+        avg_win_r=round(avg_win_r, 4),
+        avg_loss_r=round(avg_loss_r, 4),
+        payoff_ratio=round(payoff, 3),
+        top25_share_pct=round(top25_share_pct, 2),
+        years_positive=years_positive,
+        total_years=len(by_year),
+        max_single_year_share_pct=round(max_yr_share, 2),
+        year_r=year_r,
+        max_consec_losses=max_streak,
+        worst_single_loss_r=round(min(net_rs), 4),
+    )
+
+
+def format_consistency_report(report: ConsistencyReport) -> str:
+    """Format consistency and tail-risk metrics cleanly for console output."""
+    return "\n".join(
+        [
+            "=== CONSISTENCY & TAIL REPORT (R0) ===",
+            f"Win Rate          : {report.win_rate_pct:.2f}% ({report.trades} trades)",
+            f"Avg Win / Loss    : {report.avg_win_r:+.4f}R / {report.avg_loss_r:+.4f}R "
+            f"(payoff={report.payoff_ratio:.2f}x)",
+            f"Top-25 Share      : {report.top25_share_pct:.2f}%",
+            f"Years Positive    : {report.years_positive}/{report.total_years} "
+            f"(max year={report.max_single_year_share_pct:.2f}%)",
+            f"Year Breakdown (R): {report.year_r}",
+            f"Max Consec Losses : {report.max_consec_losses}",
+            f"Worst Single Loss : {report.worst_single_loss_r:+.4f}R",
+        ]
+    )
+
+
 def format_diagnostic_report(report: DiagnosticReport) -> str:
     """Format all 8 mandatory diagnostic metrics for console/log output."""
     return "\n".join(
