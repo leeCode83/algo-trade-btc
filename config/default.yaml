@@ -56,6 +56,7 @@ mtf_strategy:
   partial_tp_r: 1.0
   partial_tp_fraction: 0.5
   macro_ema200_filter: true        # R2-C: LONG only > EMA200 4H, SHORT only < EMA200 4H
+  allow_short: false               # exp/long-only: disable PULLBACK_SHORT (Long + Flat)
   rsi_min: 40.0
   rsi_max: 60.0
   loss_cooldown_bars: 8            # block re-entry for 8 closed 1H bars after a losing trade

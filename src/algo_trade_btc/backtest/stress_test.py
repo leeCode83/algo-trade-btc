@@ -88,6 +88,7 @@ def main() -> None:
         partial_tp_r=mtf_cfg.partial_tp_r,
         partial_tp_fraction=mtf_cfg.partial_tp_fraction,
         macro_ema200_filter=mtf_cfg.macro_ema200_filter,
+        allow_short=mtf_cfg.allow_short,
         rsi_min=mtf_cfg.rsi_min,
         rsi_max=mtf_cfg.rsi_max,
         loss_cooldown_bars=mtf_cfg.loss_cooldown_bars,

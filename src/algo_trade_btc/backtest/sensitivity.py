@@ -135,6 +135,7 @@ def main() -> None:
             partial_tp_r=v.config.partial_tp_r,
             partial_tp_fraction=v.config.partial_tp_fraction,
             macro_ema200_filter=v.config.macro_ema200_filter,
+            allow_short=v.config.allow_short,
             rsi_min=v.config.rsi_min,
             rsi_max=v.config.rsi_max,
             loss_cooldown_bars=v.config.loss_cooldown_bars,

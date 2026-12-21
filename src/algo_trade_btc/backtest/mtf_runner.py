@@ -122,6 +122,7 @@ class MtfStrategyConfig:
     partial_tp_r: float = 1.0
     partial_tp_fraction: float = 0.5
     macro_ema200_filter: bool = False
+    allow_short: bool = True
     rsi_min: float = 40.0
     rsi_max: float = 60.0
     loss_cooldown_bars: int = 8
@@ -191,6 +192,7 @@ def load_mtf_strategy_config(config_path: Path = DEFAULT_CONFIG_PATH) -> MtfStra
         partial_tp_r=float(cfg.get("partial_tp_r", 1.0)),
         partial_tp_fraction=float(cfg.get("partial_tp_fraction", 0.5)),
         macro_ema200_filter=bool(cfg.get("macro_ema200_filter", False)),
+        allow_short=bool(cfg.get("allow_short", True)),
         rsi_min=float(cfg.get("rsi_min", 40.0)),
         rsi_max=float(cfg.get("rsi_max", 60.0)),
         loss_cooldown_bars=int(cfg.get("loss_cooldown_bars", 8)),
@@ -219,6 +221,7 @@ def _resolve_mtf_entry_signal(
     rsi_max: float,
     breakout_cfg: Breakout4HConfig,
     macro_ema200_filter: bool = False,
+    allow_short: bool = True,
     mean_rev_cfg: MeanRev1HConfig | None = None,
     funding_sq_cfg: FundingSqueeze1HConfig | None = None,
 ) -> tuple[str, float, float, int, float] | None:
@@ -243,7 +246,7 @@ def _resolve_mtf_entry_signal(
         side: str | None = None
         if up_trend and macro_long_ok and e21 * 0.99 <= close <= e21 * 1.003:
             side = "LONG"
-        elif dn_trend and macro_short_ok and e21 * 0.997 <= close <= e21 * 1.01:
+        elif allow_short and dn_trend and macro_short_ok and e21 * 0.997 <= close <= e21 * 1.01:
             side = "SHORT"
         if side is not None:
             r_dist = atr_4h * sl_atr_4h_mult if sl_timeframe == "4h" else atr_1h * sl_atr_mult
@@ -264,7 +267,8 @@ def _resolve_mtf_entry_signal(
                     breakout_cfg.breakeven_trigger_r,
                 )
             if (
-                breakout_cfg.allow_short
+                allow_short
+                and breakout_cfg.allow_short
                 and c4 < lo
                 and macro_short_ok
                 and float(row["ema_20_4h"]) <= float(row["ema_50_4h"])
@@ -351,6 +355,7 @@ def run_mtf_simulation(
     partial_tp_r: float = 1.0,
     partial_tp_fraction: float = 0.5,
     macro_ema200_filter: bool = False,
+    allow_short: bool = True,
     rsi_min: float = 40.0,
     rsi_max: float = 60.0,
     loss_cooldown_bars: int = 8,
@@ -541,6 +546,7 @@ def run_mtf_simulation(
             rsi_max=rsi_max,
             breakout_cfg=bo_cfg,
             macro_ema200_filter=macro_ema200_filter,
+            allow_short=allow_short,
             mean_rev_cfg=mean_rev_1h,
             funding_sq_cfg=funding_squeeze_1h,
         )
@@ -695,6 +701,7 @@ def main() -> None:
         partial_tp_r=mtf_cfg.partial_tp_r,
         partial_tp_fraction=mtf_cfg.partial_tp_fraction,
         macro_ema200_filter=mtf_cfg.macro_ema200_filter,
+        allow_short=mtf_cfg.allow_short,
         rsi_min=mtf_cfg.rsi_min,
         rsi_max=mtf_cfg.rsi_max,
         loss_cooldown_bars=mtf_cfg.loss_cooldown_bars,
