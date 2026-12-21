@@ -4,6 +4,7 @@ from algo_trade_btc.execution.margin_guard import (
     MarginSettings,
     compute_margin_fraction,
     enforce_isolated_leverage,
+    resolve_trade_margin_settings,
     validate_margin_settings,
     verify_position_margin,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "compute_margin_fraction",
     "enforce_isolated_leverage",
     "fetch_market_spec",
+    "resolve_trade_margin_settings",
     "scale_price",
     "scale_size",
     "select_perp_market_spec",

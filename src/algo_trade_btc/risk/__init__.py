@@ -11,7 +11,11 @@ from algo_trade_btc.risk.daily_guard import (
     evaluate_daily_trade_permission,
     record_trade_outcome,
 )
-from algo_trade_btc.risk.limits import validate_order_risk_limits
+from algo_trade_btc.risk.limits import (
+    compute_optimal_leverage,
+    estimate_isolated_liquidation_price,
+    validate_order_risk_limits,
+)
 from algo_trade_btc.risk.sizing import calculate_position_size_usd
 from algo_trade_btc.risk.throttle import (
     DrawdownThrottleConfig,
@@ -27,7 +31,9 @@ __all__ = [
     "apply_hwm_ratchet",
     "calculate_position_size_usd",
     "compute_drawdown_pct",
+    "compute_optimal_leverage",
     "drawdown_risk_multiplier",
+    "estimate_isolated_liquidation_price",
     "evaluate_daily_trade_permission",
     "load_drawdown_throttle_config",
     "load_hwm_reserve_ratio",

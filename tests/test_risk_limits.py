@@ -10,7 +10,9 @@ from algo_trade_btc.risk import (
     apply_hwm_ratchet,
     calculate_position_size_usd,
     compute_drawdown_pct,
+    compute_optimal_leverage,
     drawdown_risk_multiplier,
+    estimate_isolated_liquidation_price,
     evaluate_daily_trade_permission,
     load_drawdown_throttle_config,
     load_hwm_reserve_ratio,
@@ -53,12 +55,23 @@ def test_order_limits_accept_valid_isolated_long_and_short() -> None:
     validate_order_risk_limits(
         side="LONG",
         margin_mode=1,
-        leverage=3.0,
-        position_margin_usd=250.0,
+        leverage=5.0,
+        position_margin_usd=350.0,
         free_balance_usd=1000.0,
         entry_price=100.0,
         stop_loss_price=98.0,
         liquidation_price=96.0,  # exactly 2.0x buffer
+    )
+    validate_order_risk_limits(
+        side="LONG",
+        margin_mode=1,
+        leverage=8.0,
+        position_margin_usd=250.0,
+        free_balance_usd=1000.0,
+        entry_price=100.0,
+        stop_loss_price=98.0,
+        liquidation_price=88.7,  # 5.65x buffer at 8x
+        max_leverage_long=8.0,
     )
     validate_order_risk_limits(
         side="SHORT",
@@ -86,17 +99,66 @@ def test_order_limits_reject_cross_margin() -> None:
         )
 
 
-def test_order_limits_reject_long_over_3x() -> None:
+def test_order_limits_reject_long_over_5x_default_and_never_allow_over_8x_or_15x() -> None:
     with pytest.raises(ValueError, match="LONG leverage"):
         validate_order_risk_limits(
             side="LONG",
             margin_mode=1,
-            leverage=3.1,
+            leverage=5.1,
             position_margin_usd=100.0,
             free_balance_usd=1000.0,
             entry_price=100.0,
             stop_loss_price=98.0,
             liquidation_price=90.0,
+        )
+    # Even if a caller attempts to raise max_leverage_long to 15x, hard cap 8x rejects it.
+    with pytest.raises(ValueError, match="LONG leverage"):
+        validate_order_risk_limits(
+            side="LONG",
+            margin_mode=1,
+            leverage=15.0,
+            position_margin_usd=100.0,
+            free_balance_usd=1000.0,
+            entry_price=100.0,
+            stop_loss_price=98.0,
+            liquidation_price=90.0,
+            max_leverage_long=15.0,
+        )
+
+
+def test_compute_optimal_leverage_across_btc_sl_range_rejects_above_8x() -> None:
+    # Tight SL (1.02%): needs >= 6x to stay <= 50% margin at 3% risk; picks L_cap = 8x.
+    lev_tight = compute_optimal_leverage(risk_fraction=0.03, sl_distance_pct=0.0102)
+    assert lev_tight == 8
+    # Median SL (2.54%): picks 8x (or <= 5x if leverage_cap=5).
+    assert compute_optimal_leverage(risk_fraction=0.03, sl_distance_pct=0.0254, leverage_cap=5) == 5
+    # Wide SL (8.32%): L_max_safe = floor(1 / (2*0.0832 + 0.012)) = 5x -> scales down safely!
+    lev_wide = compute_optimal_leverage(risk_fraction=0.03, sl_distance_pct=0.0832)
+    assert lev_wide == 5
+    # Even if caller passes leverage_cap=15, result never exceeds 8x.
+    assert (
+        compute_optimal_leverage(risk_fraction=0.03, sl_distance_pct=0.0169, leverage_cap=15)
+        == 8
+    )
+
+    # End-to-end check on 100 USDC across tight/median/wide SL values: margin<=50% & buf>=2x.
+    for sl_pct in (0.0102, 0.0169, 0.0254, 0.0487, 0.0832):
+        lev = compute_optimal_leverage(risk_fraction=0.03, sl_distance_pct=sl_pct, leverage_cap=8)
+        notional = calculate_position_size_usd(
+            equity_usd=100.0, risk_fraction=0.03, sl_distance_pct=sl_pct
+        )
+        margin = notional / lev
+        liq_px = estimate_isolated_liquidation_price(side="LONG", entry_price=100.0, leverage=lev)
+        validate_order_risk_limits(
+            side="LONG",
+            margin_mode=1,
+            leverage=float(lev),
+            position_margin_usd=margin,
+            free_balance_usd=100.0,
+            entry_price=100.0,
+            stop_loss_price=100.0 * (1.0 - sl_pct),
+            liquidation_price=liq_px,
+            max_leverage_long=8.0,
         )
 
 
