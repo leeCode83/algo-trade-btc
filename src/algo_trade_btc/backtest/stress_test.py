@@ -92,6 +92,7 @@ def main() -> None:
         rsi_max=mtf_cfg.rsi_max,
         loss_cooldown_bars=mtf_cfg.loss_cooldown_bars,
         breakout_4h=mtf_cfg.breakout_4h,
+        mean_rev_1h=mtf_cfg.mean_rev_1h,
     )
     wf = evaluate_mtf_walk_forward(
         trades, split_cfg, risk_per_trade_pct=stress_cost.risk_per_trade_pct

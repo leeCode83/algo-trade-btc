@@ -139,6 +139,7 @@ def main() -> None:
             rsi_max=v.config.rsi_max,
             loss_cooldown_bars=v.config.loss_cooldown_bars,
             breakout_4h=v.config.breakout_4h,
+            mean_rev_1h=v.config.mean_rev_1h,
         )
         wf = evaluate_mtf_walk_forward(
             trades, split_cfg, risk_per_trade_pct=cost_model.risk_per_trade_pct

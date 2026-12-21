@@ -153,6 +153,7 @@ def run_blind_holdout_once(
         rsi_max=mtf_cfg.rsi_max,
         loss_cooldown_bars=mtf_cfg.loss_cooldown_bars,
         breakout_4h=mtf_cfg.breakout_4h,
+        mean_rev_1h=mtf_cfg.mean_rev_1h,
     )
     metrics = compute_trade_metrics(
         trades, risk_per_trade_pct=cost_model.risk_per_trade_pct, years=holdout_years

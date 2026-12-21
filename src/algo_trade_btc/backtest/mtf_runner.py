@@ -83,6 +83,32 @@ class Breakout4HConfig:
 
 
 @dataclass(frozen=True)
+class MeanRev1HConfig:
+    """Parameters for the 1H mean-reversion sleeve active in RANGING regimes (R2-D)."""
+
+    enabled: bool = False
+    rsi_oversold: float = 30.0
+    rsi_overbought: float = 70.0
+    ema21_stretch_pct: float = 0.01
+    sl_atr_4h_mult: float = 1.5
+    tp_r_multiple: float = 0.9
+    max_hold_bars_1h: int = 24
+    breakeven_trigger_r: float = 0.6
+
+
+@dataclass(frozen=True)
+class FundingSqueeze1HConfig:
+    """Parameters for 1H extreme-negative-funding squeeze sleeve (R2-D backup)."""
+
+    enabled: bool = False
+    funding_low_pct: float = 0.10
+    sl_atr_4h_mult: float = 1.5
+    tp_r_multiple: float = 1.0
+    max_hold_bars_1h: int = 24
+    breakeven_trigger_r: float = 0.6
+
+
+@dataclass(frozen=True)
 class MtfStrategyConfig:
     """Externalized parameters for the causal 4H-compass + 1H-pullback & 4H-breakout system."""
 
@@ -100,6 +126,8 @@ class MtfStrategyConfig:
     rsi_max: float = 60.0
     loss_cooldown_bars: int = 8
     breakout_4h: Breakout4HConfig = field(default_factory=Breakout4HConfig)
+    mean_rev_1h: MeanRev1HConfig = field(default_factory=MeanRev1HConfig)
+    funding_squeeze_1h: FundingSqueeze1HConfig = field(default_factory=FundingSqueeze1HConfig)
 
     def __post_init__(self) -> None:
         if self.sl_timeframe not in ("1h", "4h"):
@@ -121,6 +149,8 @@ def load_mtf_strategy_config(config_path: Path = DEFAULT_CONFIG_PATH) -> MtfStra
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
     cfg = raw.get("mtf_strategy") or {}
     bo_cfg = cfg.get("breakout_4h") or {}
+    mr_cfg = cfg.get("mean_rev_1h") or {}
+    fs_cfg = cfg.get("funding_squeeze_1h") or {}
     breakout = Breakout4HConfig(
         enabled=bool(bo_cfg.get("enabled", True)),
         allow_short=bool(bo_cfg.get("allow_short", True)),
@@ -129,6 +159,24 @@ def load_mtf_strategy_config(config_path: Path = DEFAULT_CONFIG_PATH) -> MtfStra
         tp_r_multiple=float(bo_cfg.get("tp_r_multiple", 2.5)),
         max_hold_bars_1h=int(bo_cfg.get("max_hold_bars_1h", 48)),
         breakeven_trigger_r=float(bo_cfg.get("breakeven_trigger_r", 1.0)),
+    )
+    mean_rev = MeanRev1HConfig(
+        enabled=bool(mr_cfg.get("enabled", False)),
+        rsi_oversold=float(mr_cfg.get("rsi_oversold", 30.0)),
+        rsi_overbought=float(mr_cfg.get("rsi_overbought", 70.0)),
+        ema21_stretch_pct=float(mr_cfg.get("ema21_stretch_pct", 0.01)),
+        sl_atr_4h_mult=float(mr_cfg.get("sl_atr_4h_mult", 1.5)),
+        tp_r_multiple=float(mr_cfg.get("tp_r_multiple", 0.9)),
+        max_hold_bars_1h=int(mr_cfg.get("max_hold_bars_1h", 24)),
+        breakeven_trigger_r=float(mr_cfg.get("breakeven_trigger_r", 0.6)),
+    )
+    funding_sq = FundingSqueeze1HConfig(
+        enabled=bool(fs_cfg.get("enabled", False)),
+        funding_low_pct=float(fs_cfg.get("funding_low_pct", 0.10)),
+        sl_atr_4h_mult=float(fs_cfg.get("sl_atr_4h_mult", 1.5)),
+        tp_r_multiple=float(fs_cfg.get("tp_r_multiple", 1.0)),
+        max_hold_bars_1h=int(fs_cfg.get("max_hold_bars_1h", 24)),
+        breakeven_trigger_r=float(fs_cfg.get("breakeven_trigger_r", 0.6)),
     )
     sl_tf_raw = str(cfg.get("sl_timeframe", "4h")).lower()
     sl_tf: Literal["1h", "4h"] = "1h" if sl_tf_raw == "1h" else "4h"
@@ -147,6 +195,8 @@ def load_mtf_strategy_config(config_path: Path = DEFAULT_CONFIG_PATH) -> MtfStra
         rsi_max=float(cfg.get("rsi_max", 60.0)),
         loss_cooldown_bars=int(cfg.get("loss_cooldown_bars", 8)),
         breakout_4h=breakout,
+        mean_rev_1h=mean_rev,
+        funding_squeeze_1h=funding_sq,
     )
 
 
@@ -169,6 +219,8 @@ def _resolve_mtf_entry_signal(
     rsi_max: float,
     breakout_cfg: Breakout4HConfig,
     macro_ema200_filter: bool = False,
+    mean_rev_cfg: MeanRev1HConfig | None = None,
+    funding_sq_cfg: FundingSqueeze1HConfig | None = None,
 ) -> tuple[str, float, float, int, float] | None:
     """Resolve Priority 1 (1H TrendPullback) then Priority 2 (4H Range Breakout) causally."""
     regime_val = str(row["active_regime"])
@@ -225,6 +277,42 @@ def _resolve_mtf_entry_signal(
                     breakout_cfg.breakeven_trigger_r,
                 )
 
+    # Priority 3 (R2-D): 1H Mean Reversion active strictly in 4H RANGING regime.
+    if mean_rev_cfg is not None and mean_rev_cfg.enabled and regime_val == Regime.RANGING.value:
+        stretch = mean_rev_cfg.ema21_stretch_pct
+        if rsi < mean_rev_cfg.rsi_oversold and close <= e21 * (1.0 - stretch):
+            return (
+                "LONG",
+                atr_4h * mean_rev_cfg.sl_atr_4h_mult,
+                mean_rev_cfg.tp_r_multiple,
+                mean_rev_cfg.max_hold_bars_1h,
+                mean_rev_cfg.breakeven_trigger_r,
+            )
+        if rsi > mean_rev_cfg.rsi_overbought and close >= e21 * (1.0 + stretch):
+            return (
+                "SHORT",
+                atr_4h * mean_rev_cfg.sl_atr_4h_mult,
+                mean_rev_cfg.tp_r_multiple,
+                mean_rev_cfg.max_hold_bars_1h,
+                mean_rev_cfg.breakeven_trigger_r,
+            )
+
+    # Priority 4 (R2-D backup): Long-only extreme negative funding squeeze (Memon et al. 2026).
+    if (
+        funding_sq_cfg is not None
+        and funding_sq_cfg.enabled
+        and regime_val == Regime.FUNDING_EXTREME.value
+        and float(row["funding_pct_180d"]) < funding_sq_cfg.funding_low_pct
+        and close > e21
+    ):
+        return (
+            "LONG",
+            atr_4h * funding_sq_cfg.sl_atr_4h_mult,
+            funding_sq_cfg.tp_r_multiple,
+            funding_sq_cfg.max_hold_bars_1h,
+            funding_sq_cfg.breakeven_trigger_r,
+        )
+
     return None
 
 
@@ -267,6 +355,8 @@ def run_mtf_simulation(
     rsi_max: float = 60.0,
     loss_cooldown_bars: int = 8,
     breakout_4h: Breakout4HConfig | None = None,
+    mean_rev_1h: MeanRev1HConfig | None = None,
+    funding_squeeze_1h: FundingSqueeze1HConfig | None = None,
 ) -> tuple[list[TradeRecord], DiagnosticReport]:
     """Run deterministic 4H-compass + 1H-pullback & 4H-breakout simulation (T+1)."""
     if loss_cooldown_bars < 0:
@@ -291,6 +381,7 @@ def run_mtf_simulation(
             "ema_50_4h": sensors_4h["ema_50"].to_numpy(),
             "ema_200_4h": sensors_4h["ema_200"].to_numpy(),
             "atr_14_4h": sensors_4h["atr_14"].to_numpy(),
+            "funding_pct_180d": sensors_4h["funding_pct_180d"].to_numpy(),
             "close_4h": df_4h["close"].to_numpy(),
             "donchian_high_4h": don_hi.to_numpy(),
             "donchian_low_4h": don_lo.to_numpy(),
@@ -450,6 +541,8 @@ def run_mtf_simulation(
             rsi_max=rsi_max,
             breakout_cfg=bo_cfg,
             macro_ema200_filter=macro_ema200_filter,
+            mean_rev_cfg=mean_rev_1h,
+            funding_sq_cfg=funding_squeeze_1h,
         )
 
         if signal is not None:
@@ -606,6 +699,8 @@ def main() -> None:
         rsi_max=mtf_cfg.rsi_max,
         loss_cooldown_bars=mtf_cfg.loss_cooldown_bars,
         breakout_4h=mtf_cfg.breakout_4h,
+        mean_rev_1h=mtf_cfg.mean_rev_1h,
+        funding_squeeze_1h=mtf_cfg.funding_squeeze_1h,
     )
     sample = evaluate_sample_adequacy(trades)
     consistency = compute_consistency_metrics(trades)

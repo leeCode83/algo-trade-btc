@@ -67,6 +67,22 @@ mtf_strategy:
     tp_r_multiple: 1.5
     max_hold_bars_1h: 48
     breakeven_trigger_r: 1.0
+  mean_rev_1h:
+    enabled: false                 # discarded after trial-021 hurt PF & 2023
+    rsi_oversold: 30.0
+    rsi_overbought: 70.0
+    ema21_stretch_pct: 0.01
+    sl_atr_4h_mult: 1.5
+    tp_r_multiple: 0.9
+    max_hold_bars_1h: 24
+    breakeven_trigger_r: 0.6
+  funding_squeeze_1h:
+    enabled: false                 # discarded after trial-022 hurt PF (1.23) & Win Rate (45.55%)
+    funding_low_pct: 0.10
+    sl_atr_4h_mult: 1.5
+    tp_r_multiple: 1.0
+    max_hold_bars_1h: 24
+    breakeven_trigger_r: 0.6
 
 router:
   atr_period: 14
