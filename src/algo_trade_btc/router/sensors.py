@@ -62,8 +62,11 @@ def _compute_rsi(close: pd.Series, period: int = 14) -> pd.Series:
 
 
 def _rolling_percentile_rank(series: pd.Series, window: int, min_periods: int) -> pd.Series:
+    """Compute mid-rank percentile so tied baseline funding values sit near 0.50."""
+
     def _rank_last(values: np.ndarray) -> float:
-        return float(np.mean(values <= values[-1]))
+        last = values[-1]
+        return float(0.5 * (np.mean(values < last) + np.mean(values <= last)))
 
     return series.rolling(window=window, min_periods=min_periods).apply(_rank_last, raw=True)
 

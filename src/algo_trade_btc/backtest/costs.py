@@ -26,6 +26,8 @@ class BacktestCostModel:
     entry_slippage_bps: float | None = None
     exit_slippage_bps: float | None = None
     tp_slippage_bps: float | None = None
+    entry_fill_mode: Literal["immediate", "touch_limit"] = "immediate"
+    touch_buffer_bps: float = 0.0
 
     @property
     def effective_entry_slippage_bps(self) -> float:
@@ -65,6 +67,13 @@ class BacktestCostModel:
             raise ValueError(f"tp_slippage_bps must be >= 0, got {self.tp_slippage_bps}")
         if self.taker_latency_ms < 0:
             raise ValueError(f"taker_latency_ms must be >= 0, got {self.taker_latency_ms}")
+        if self.entry_fill_mode not in ("immediate", "touch_limit"):
+            raise ValueError(
+                "entry_fill_mode must be 'immediate' or 'touch_limit', "
+                f"got {self.entry_fill_mode!r}"
+            )
+        if self.touch_buffer_bps < 0:
+            raise ValueError(f"touch_buffer_bps must be >= 0, got {self.touch_buffer_bps}")
         if not (0.0 < self.risk_per_trade_pct <= 0.01):
             raise ValueError(
                 f"risk_per_trade_pct must be in (0, 0.01], got {self.risk_per_trade_pct}"
@@ -78,6 +87,10 @@ def load_cost_model(config_path: Path = DEFAULT_CONFIG_PATH) -> BacktestCostMode
     entry_raw = cfg.get("entry_slippage_bps")
     exit_raw = cfg.get("exit_slippage_bps")
     tp_raw = cfg.get("tp_slippage_bps")
+    fill_mode_raw = str(cfg.get("entry_fill_mode", "immediate")).lower()
+    fill_mode: Literal["immediate", "touch_limit"] = (
+        "touch_limit" if fill_mode_raw == "touch_limit" else "immediate"
+    )
     return BacktestCostModel(
         fee_rate_maker=float(cfg.get("fee_rate_maker", 0.0)),
         fee_rate_taker=float(cfg.get("fee_rate_taker", 0.0)),
@@ -88,7 +101,27 @@ def load_cost_model(config_path: Path = DEFAULT_CONFIG_PATH) -> BacktestCostMode
         entry_slippage_bps=None if entry_raw is None else float(entry_raw),
         exit_slippage_bps=None if exit_raw is None else float(exit_raw),
         tp_slippage_bps=None if tp_raw is None else float(tp_raw),
+        entry_fill_mode=fill_mode,
+        touch_buffer_bps=float(cfg.get("touch_buffer_bps", 0.0)),
     )
+
+
+def is_entry_limit_filled(
+    *,
+    side: Side,
+    limit_price: float,
+    bar_high: float,
+    bar_low: float,
+    entry_fill_mode: Literal["immediate", "touch_limit"],
+    touch_buffer_bps: float = 0.0,
+) -> bool:
+    """Return True if a passive Post-Only entry order fills on bar T+1."""
+    if entry_fill_mode == "immediate":
+        return True
+    buf = touch_buffer_bps / 10_000.0
+    if side == "LONG":
+        return bar_low <= limit_price * (1.0 - buf)
+    return bar_high >= limit_price * (1.0 + buf)
 
 
 def apply_taker_slippage(

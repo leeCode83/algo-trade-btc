@@ -48,3 +48,12 @@ def test_rejects_unclosed_4h_candle() -> None:
     df.loc[199, "is_closed"] = False
     with pytest.raises(ValueError, match="closed 4H candles"):
         compute_regime_sensors(df, funding)
+
+
+def test_funding_mid_rank_places_tied_baseline_near_half() -> None:
+    df, _ = _synthetic_4h(200)
+    funding = pd.Series(0.00005, index=df.index, dtype="float64")
+    sensors = compute_regime_sensors(df, funding)
+    pct = sensors["funding_pct_180d"].iloc[160:]
+    assert (pct > 0.45).all()
+    assert (pct < 0.55).all()

@@ -208,3 +208,35 @@ def test_breakout_4h_has_zero_lookahead_when_future_bars_change() -> None:
     before_orig = [t for t in tr_orig if t.exit_time < cutoff]
     before_mut = [t for t in tr_mut if t.exit_time < cutoff]
     assert before_orig == before_mut
+
+
+def test_touch_limit_fill_mode_misses_unreached_entries() -> None:
+    df_1h, funding_1h, df_4h, funding_4h, warmup_end = _make_synthetic_uptrend_pullback_data()
+    mask_post = df_1h["timestamp"] >= warmup_end
+    # Make every post-warmup 1H bar open right at its low so LONG touch_limit never fills.
+    df_1h.loc[mask_post, "low"] = df_1h.loc[mask_post, "open"]
+
+    cm_touch = BacktestCostModel(
+        fee_rate_maker=0.0,
+        fee_rate_taker=0.0,
+        slippage_bps_per_side=3.0,
+        entry_slippage_bps=0.0,
+        exit_slippage_bps=3.0,
+        tp_slippage_bps=0.0,
+        taker_latency_ms=300,
+        risk_per_trade_pct=0.005,
+        initial_capital=1000.0,
+        entry_fill_mode="touch_limit",
+        touch_buffer_bps=1.0,
+    )
+    trades, _ = run_mtf_simulation(
+        df_1h,
+        funding_1h,
+        df_4h,
+        funding_4h,
+        warmup_end=warmup_end,
+        cost_model=cm_touch,
+        sl_timeframe="4h",
+        sl_atr_4h_mult=1.5,
+    )
+    assert len(trades) == 0

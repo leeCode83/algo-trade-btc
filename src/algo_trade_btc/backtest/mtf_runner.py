@@ -15,6 +15,7 @@ from algo_trade_btc.backtest.costs import (
     DEFAULT_CONFIG_PATH,
     BacktestCostModel,
     apply_taker_slippage,
+    is_entry_limit_filled,
     load_cost_model,
 )
 from algo_trade_btc.backtest.intrabar import resolve_intrabar_exit
@@ -380,8 +381,18 @@ def run_mtf_simulation(
 
         if signal is not None:
             side, chosen_r, chosen_tp_r, chosen_hold, chosen_be_r = signal
+            limit_price = float(nb["open"])
+            if not is_entry_limit_filled(
+                side=side,  # type: ignore[arg-type]
+                limit_price=limit_price,
+                bar_high=float(nb["high"]),
+                bar_low=float(nb["low"]),
+                entry_fill_mode=cost_model.entry_fill_mode,
+                touch_buffer_bps=cost_model.touch_buffer_bps,
+            ):
+                continue
             open_side = side
-            open_entry = float(nb["open"])
+            open_entry = limit_price
             open_entry_time = nts
             open_idx = i + 1
             open_ef = apply_taker_slippage(

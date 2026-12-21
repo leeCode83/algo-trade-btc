@@ -37,6 +37,8 @@ backtest:
   fee_rate_taker: 0.0
   slippage_bps_per_side: 3.0       # 0.03% taker slippage (also used for 2x stress tests)
   entry_slippage_bps: 0.0          # maker Post-Only entry on Lighter Standard
+  entry_fill_mode: "touch_limit"   # R1b: require bar T+1 to touch limit price (adverse selection)
+  touch_buffer_bps: 1.0            # 1 bps into the order side to confirm passive fill
   exit_slippage_bps: 3.0           # taker exit slippage (SL / time stop)
   tp_slippage_bps: 0.0             # maker Limit reduceOnly Take-Profit on Lighter Standard
   taker_latency_ms: 300            # Lighter Standard taker/cancel latency
