@@ -11,9 +11,9 @@ The project is built with a strict **safety-first** and **anti-overfitting** pip
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
 | **Groups 1–5** | Repo setup, Lighter Testnet margin/spec checks, historical data pipeline, honest `T+1` backtester, risk & compounding engine, deterministic 4H regime router, and strategy modules | Complete |
-| **Group 6 (6.1–6.6)** | Research validation (`80%` data): Walk-Forward, Monte Carlo (`dd95`), parameter sensitivity, `2x` slippage stress test, and experiment logging | Complete |
-| **Group 6.7** | Blind **Holdout** (`20%` final data) pass/fail check for the frozen candidate | Pending |
-| **Groups 7–8** | Live Lighter execution engine (WebSocket, Post-Only chaser, 5 guardrails, SQLite crash recovery), 30-day Testnet run, and 60-day micro-capital Mainnet rollout | Planned |
+| **Group 6 (6.1–6.6)** | Research validation (`80%` data): Walk-Forward, Monte Carlo (`dd95`), parameter sensitivity, `2x` slippage stress test, and experiment logging | Completed for earlier Long-only candidates; the current LONG+SHORT configuration fails Monte Carlo (6.3) and has no 6.4–6.5 run |
+| **Group 6.7** | Blind **Holdout** (`20%` final data) pass/fail check | **Failed** (`4/4` looks used, `0` passed) |
+| **Groups 7–8** | Live Lighter execution engine (WebSocket, Post-Only chaser, 5 guardrails, SQLite crash recovery), 30-day Testnet run, and 60-day micro-capital Mainnet rollout | Blocked by 6.7 |
 
 ---
 
@@ -47,14 +47,14 @@ To stop the bot from flipping strategies on brief 4-hour noise, [`step_hysteresi
 
 The codebase contains a 6-module strategy registry ([`strategies/registry.py`](src/algo_trade_btc/strategies/registry.py)) and a multi-timeframe (MTF) simulation engine ([`mtf_runner.py`](src/algo_trade_btc/backtest/mtf_runner.py)) configured in [`config/default.yaml`](config/default.yaml).
 
-In the current frozen production candidate (`mtf_strategy`), **Long-only** execution is enabled (`allow_short: false`) because Short variants reduced overall consistency during research.
+The current configuration (`mtf_strategy`) trades **Long and Short** (`allow_short: true`). Short entries come only from the 1H Trend Pullback; the 4H Breakout stays Long-only (`breakout_4h.allow_short: false`). This configuration has **not** passed the Holdout gate.
 
 ### Active Strategies
 
 | Strategy | When It Activates | Data Consumed to Open a Position | Exit & Risk Rules |
 | :--- | :--- | :--- | :--- |
-| **1H Trend Pullback** (`Priority 1`) | 4H Regime is `TRENDING` (uptrend: `EMA20 > EMA50 > EMA200`) and `close_4H > EMA200_4H` | **4H closed data:** `EMA(20/50/200)`, `close_4H`, `ATR(14)`<br>**1H closed data:** `close` inside pullback band (`0.99 * EMA21` to `1.003 * EMA21`), `RSI(14)` between `40–60` (momentum gauge), `volume >= 20-bar volume MA` | **SL:** `1.5x ATR(14)_4H`<br>**TP (Take-Profit):** `1.0R`<br>**Breakeven:** moves SL to entry at `+1.0R`<br>**Time Stop:** `32` 1H bars<br>**Loss Cooldown:** `8` 1H bars |
-| **4H Donchian Breakout** (`Priority 2`, `breakout_4h`) | Evaluated once per **4H candle close** (unless `HIGH_VOL_CHAOS`), with `close_4H > EMA200_4H` | **4H closed data:** `close_4H > donchian_high_4h` (highest high of the previous 20 closed 4H bars, shifted by 1 bar), `EMA20_4H >= EMA50_4H`, `ATR(14)_4H` | **SL:** `2.0x ATR(14)_4H`<br>**TP:** `1.0R`<br>**Breakeven:** moves SL to entry at `+1.0R`<br>**Time Stop:** `48` 1H bars |
+| **1H Trend Pullback** (`Priority 1`) | 4H Regime is `TRENDING`. **Long:** `EMA20 > EMA50 > EMA200` and `close_4H > EMA200_4H`. **Short:** `EMA20 < EMA50 < EMA200` and `close_4H < EMA200_4H` | **4H closed data:** `EMA(20/50/200)`, `close_4H`, `ATR(14)`<br>**1H closed data:** `close` inside pullback band (Long: `0.99 * EMA21` to `1.003 * EMA21`; Short: `0.997 * EMA21` to `1.01 * EMA21`), `RSI(14)` between `40–60` (momentum gauge), `volume >= 20-bar volume MA` | **SL:** `1.5x ATR(14)_4H`<br>**TP (Take-Profit):** `1.5R`<br>**Breakeven:** moves SL to entry at `+1.0R`<br>**Time Stop:** `32` 1H bars<br>**Loss Cooldown:** `8` 1H bars |
+| **4H Donchian Breakout** (`Priority 2`, `breakout_4h`, Long-only) | Evaluated once per **4H candle close** (unless `HIGH_VOL_CHAOS`), with `close_4H > EMA200_4H` | **4H closed data:** `close_4H > donchian_high_4h` (highest high of the previous 20 closed 4H bars, shifted by 1 bar), `EMA20_4H >= EMA50_4H`, `ATR(14)_4H` | **SL:** `2.0x ATR(14)_4H`<br>**TP:** `1.5R`<br>**Breakeven:** moves SL to entry at `+1.0R`<br>**Time Stop:** `48` 1H bars |
 
 ### Disabled / Discarded Strategies
 Two additional strategy families exist in the codebase and config, but are currently **disabled** (`enabled: false`) after failing research validation:
@@ -74,32 +74,43 @@ The first `150` 4H bars (`600` hours) are reserved for indicator **warmup** (0 t
 - **Strict `T+1` Execution:** Signals are calculated on a closed candle and entered on the next bar's `open` using passive **Post-Only** limit-fill simulation (`touch_limit` with a `1 bps` buffer, where `1 bps = 0.01%`).
 - **Pessimistic Intra-Bar Rule:** If both Stop-Loss and Take-Profit are touched inside the same candle, the simulator assumes **Stop-Loss hit first**.
 - **Costs:** `0.00%` maker/taker fee (matching Lighter Standard), `3 bps` (`0.03%`) taker slippage (price difference between expected and actual fill) on SL/time-stop exits, `300 ms` latency model, and full historical hourly funding payments.
-- **Risk Unit (`1R`):** `0.5%` of account capital risked per trade.
+- **Risk Unit (`1R`):** `3.0%` of account capital risked per trade (trials up to `trial-029` used `0.5%`).
 
-### Latest Frozen Candidate Results (`trial-027` – `trial-029`)
+### Current Configuration Results (LONG+SHORT, `trial-039` / `trial-040`)
 
 | Validation Check | Key Metrics Observed | Status |
 | :--- | :--- | :--- |
-| **Full Research 80%** (`trial-027`) | `401` trades (`401` Long, `0` Short), Win Rate **`57.86%`**, Net Return **`+49.16R`** (**`+24.58%`** at `0.5%` risk), Gross `+57.17R`, Funding `-5.39R`, Slippage `-2.63R`, Exposure `21.31%`, Positive in **`6/6`** years (2020–2025) | Note: `todo_6_1` direction-balance check is flagged `false` because Short trades are intentionally disabled (`allow_short: false`) |
-| **Purged Walk-Forward** (`trial-027`, 15 rolling folds: 12m train $\rightarrow$ 3m val, 24h purge gap) | Validation aggregate (`293` trades): **`+35.56R`**, **Expectancy** (average `R` per trade) **`+0.1214R`**, **Profit Factor** (gross wins $\div$ gross losses) **`1.3555`**, **Sharpe Ratio** (risk-adjusted return) **`1.2366`**, **Calmar Ratio** (annual return $\div$ max drawdown) **`1.2531`**, **Max Drawdown** (largest peak-to-trough drop) **`3.78%`**, Positive folds **`10/15` (`66.67%`)** | **Passed** (7/7 gates) |
-| **Monte Carlo (`1,000` shuffles)** (`trial-027`) | 95th-percentile Max Drawdown (**`dd95`**) = **`6.12%`** (limit: `<= 25%` / `30%`) | **Passed** |
-| **Parameter Sensitivity** (`trial-028`, `±10%` and `±20%` shifts) | **`32 / 32` (`100%`)** parameter variants remained profitable (`Expectancy > 0R`, `PF >= 1.10`) | **Passed** |
-| **Pessimistic `2x` Slippage Stress Test** (`trial-029`, `10 bps` per side + full funding) | Full Research Net **`+23.75R`** (`+11.87%`, `410` trades); Validation Expectancy **`+0.0518R`**, Profit Factor **`1.1419`** | **Passed** |
-| **Blind Holdout (`20%`)** | Baseline bidirectional `trial-014` failed (`-0.31R` / `-0.15%`). Per written override (`2026-12-21`), up to `3` post-revision Holdout checks (`M1–M3`) are permitted for frozen candidates passing Research gates. | **Pending** |
+| **Full Research 80%** (`trial-039`) | `509` trades (`359` Long, `150` Short), Win Rate **`46.95%`**, Net Return **`+64.57R`**, Gross `+73.75R`, Funding `-4.63R`, Slippage `-4.55R`, Exposure `29.08%`, positive in **`6/6`** years (2020–2025) | **Passed** direction-balance check (6.1) |
+| **Compounded equity** (`trial-039`, `100 USDC` start) | Final equity **`347.80 USDC`**, CAGR `28.68%`, Max Drawdown `18.48%` | Informational |
+| **Purged Walk-Forward** (`trial-039`, 15 rolling folds: 12m train $\rightarrow$ 3m val, 24h purge gap) | Validation aggregate (`386` trades): **`+44.47R`**, **Expectancy** (average `R` per trade) **`+0.1152R`**, **Profit Factor** (gross wins $\div$ gross losses) **`1.3276`**, **Sharpe Ratio** (risk-adjusted return) **`1.198`**, **Calmar Ratio** (annual return $\div$ max drawdown) **`1.7215`**, **Max Drawdown** (largest peak-to-trough drop) **`20.66%`**, positive folds **`11/15` (`73.33%`)** | **Passed** (7/7 gates) |
+| **Monte Carlo (`1,000` shuffles)** (`trial-039`) | 95th-percentile Max Drawdown (**`dd95`**) = **`35.62%`** (limit: `<= 30%`); the run suggests lowering `1R` to about `2.1%` | **Failed** |
+| **Parameter Sensitivity and `2x` Slippage Stress Test** | Last run on the Long-only candidate `trial-033` (`trial-036`, `trial-035`), which both passed | **Not run** for LONG+SHORT |
+| **Blind Holdout (`20%`)** (`trial-040`) | `129` trades, **`-0.26R`**, Win Rate `41.09%`, Profit Factor `0.9952`, Sharpe `-0.0207`, Max Drawdown `34.26%` | **Failed** |
+
+### Holdout History (`4 / 4` looks used)
+
+| Look | Trial | Candidate | `1R` | Trades | Net | Win Rate | Profit Factor | Max Drawdown | Result |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | `trial-014` | LONG+SHORT baseline, TP `3.0R` | `0.5%` | `159` | `-0.31R` | Not logged | `0.9954` | `7.85%` | **Failed** |
+| 2 | `trial-037` | Long-only, TP `1.25R` | `3.0%` | `71` | `-5.86R` | `52.11%` | `0.8286` | `26.77%` | **Failed** |
+| 3 | `trial-038` | Long-only, TP `1.5R` | `3.0%` | `67` | `-6.41R` | `35.82%` | `0.7903` | `25.25%` | **Failed** |
+| 4 | `trial-040` | LONG+SHORT, TP `1.5R` | `3.0%` | `129` | `-0.26R` | `41.09%` | `0.9952` | `34.26%` | **Failed** |
+
+No candidate has passed the Holdout gate, and the approved quota (`max_total_looks = 4`) is exhausted. This Holdout period must not be used to select further candidates.
 
 ---
 
 ## Live Trading Flow on Lighter (Target Production Architecture)
 
-Once the frozen candidate passes the Holdout gate (Group 6.7) and Groups 7–8 are implemented, live trading on **Lighter** will follow this automated loop:
+Once a frozen candidate passes the Holdout gate (Group 6.7) and Groups 7–8 are implemented, live trading on **Lighter** will follow this automated loop:
 
 ```mermaid
 flowchart TD
-    S["Startup & Safety Read-Back (.env, market specs, Isolated Margin <= 3x/5x, SQLite state)"]
+    S["Startup & Safety Read-Back (.env, market specs, Isolated Margin 5x default / <= 8x cap, SQLite state)"]
     W["WebSocket Stream (live candles + market_stats, ping <= 90s, REST <= 45 req/min)"]
     R["4H Regime Router (4 sensors -> priority state machine -> 3-bar hysteresis lock)"]
     ST["Strategy Evaluation (1H Trend Pullback or 4H Donchian Breakout)"]
-    RK["Risk & Capital Gate (1R = 0.5%, <= 50% margin share, liq buffer >= 2x SL, daily limits, HWM ratchet, drawdown throttle)"]
+    RK["Risk & Capital Gate (1R = 3.0%, <= 50% margin share, liq buffer >= 2x SL, daily limits, HWM ratchet, drawdown throttle)"]
     EX["Bounded Post-Only Chaser (maker limit entry, max 5 replaces, 0 market entries)"]
     OT["Grouped OTOCO Orders (Stop-Loss on markPrice + Take-Profit, both reduceOnly=True)"]
     GR["5 Continuous Position Guardrails + SQLite Persistence + Telegram Alerts"]
@@ -113,9 +124,9 @@ flowchart TD
     OT --> GR
 ```
 
-1. **Startup & Account Guardrails**: Reads API keys strictly from `.env`, fetches live BTC market decimals from `/api/v1/orderBookDetails`, and verifies via API read-back that the dedicated bot sub-account is locked to **Isolated Margin** (`marginMode = 1`, meaning only the margin assigned to that trade is at risk) with leverage capped at `<= 3x` (Long) and `<= 5x` (Short).
+1. **Startup & Account Guardrails**: Reads API keys strictly from `.env`, fetches live BTC market decimals from `/api/v1/orderBookDetails`, and verifies via API read-back that the dedicated bot sub-account is locked to **Isolated Margin** (`marginMode = 1`, meaning only the margin assigned to that trade is at risk) with leverage at `5x` by default (Long and Short) and dynamic `L_optimal` hard-capped at `<= 8x`.
 2. **Real-Time Data (`WsClient`)**: Streams live candles and `market_stats` over WebSocket with automatic reconnect (`<= 5s`) and REST rate-limit protection (`<= 45 req/min`, safely below Lighter Standard's `60 req/min` limit).
-3. **Signal & Risk Sizing**: On each closed bar, the Regime Router and active strategies check for an entry. Before any order is sent, the risk engine enforces `1R` position sizing (`0.5%` capital), max `50%` free-balance margin usage, liquidation distance `>= 2.0x` SL distance, daily trade/loss limits (`5` trades/24h, `3%` daily loss cooldown), **HWM (High-Water Mark) Ratchet** compounding (`40%` profit reserved above peak), and a **Drawdown Throttle** that halts new trades at `>= 15%` drawdown.
+3. **Signal & Risk Sizing**: On each closed bar, the Regime Router and active strategies check for an entry. Before any order is sent, the risk engine enforces `1R` position sizing (`3.0%` capital), max `50%` free-balance margin usage, liquidation distance `>= 2.0x` SL distance, daily trade/loss limits (`5` trades/24h, `6%` daily loss cooldown), **HWM (High-Water Mark) Ratchet** compounding (`40%` profit reserved above peak), and a **Drawdown Throttle** that cuts risk from `10%` drawdown and halts new trades at `>= 30%`.
 4. **Maker Entry & Protected Exits**: Enters exclusively with **Post-Only** limit orders (so the bot acts as a *maker* and pays `0%` fee, never a market order), chasing price safely with strict limits (`<= 0.05%` max slippage, `<= 5` replaces, `2` x `15m` bar timeout). Upon fill, it attaches `reduceOnly = True` Stop-Loss (`markPrice` trigger) and Take-Profit orders within `<= 3` seconds.
 5. **Five Position Guardrails & Crash Recovery**: Monitors `liq_proximity` (reduce/close near liquidation), `no_tpsl` (60s scan to ensure SL/TP exist), `margin_usage` (`> 80%` block), `funding_bleed` (trim if funding exceeds `33%` of `1R`), and `stale_order` cleanup. State is saved in **SQLite** for `<= 10s` crash recovery, with **Telegram** notifications.
 6. **Staged Rollout**: **30+ days** on Lighter Testnet (`>= 20` trades, `>= 70%` maker fill rate) $\rightarrow$ **60+ days** on Mainnet with micro-capital (`<= 5%` of risk capital) $\rightarrow$ gradual scaling (`+25%` to `+50%` per stage) protected by an automatic circuit breaker.
@@ -130,7 +141,8 @@ flowchart TD
 │   └── splits.yaml           # Locked 80/20 Research/Holdout dates & 15 Walk-Forward folds
 ├── docs/
 │   ├── laporan-riset-bot-btc-lighter.md
-│   └── todo-dev-algo-trade.md # Quantitative Go/No-Go checklist (Groups 1–8)
+│   ├── todo-dev-algo-trade.md # Quantitative Go/No-Go checklist (Groups 1–8)
+│   └── todo-optimasi.md       # Optimization checklist (3% 1R, dynamic leverage, Holdout checks)
 ├── experiments/
 │   └── log.jsonl             # Persistent audit log of all backtest & validation trials
 ├── src/algo_trade_btc/
