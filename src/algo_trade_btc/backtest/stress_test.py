@@ -84,15 +84,23 @@ def main() -> None:
         tp_r_multiple=mtf_cfg.tp_r_multiple,
         max_hold_bars_1h=mtf_cfg.max_hold_bars_1h,
         breakeven_trigger_r=mtf_cfg.breakeven_trigger_r,
+        breakeven_offset_r=mtf_cfg.breakeven_offset_r,
         partial_tp_enabled=mtf_cfg.partial_tp_enabled,
         partial_tp_r=mtf_cfg.partial_tp_r,
         partial_tp_fraction=mtf_cfg.partial_tp_fraction,
         macro_ema200_filter=mtf_cfg.macro_ema200_filter,
+        allow_short=mtf_cfg.allow_short,
         rsi_min=mtf_cfg.rsi_min,
         rsi_max=mtf_cfg.rsi_max,
         loss_cooldown_bars=mtf_cfg.loss_cooldown_bars,
+        unblock_funding_when_disabled=mtf_cfg.unblock_funding_when_disabled,
+        pullback_1h_enabled=mtf_cfg.pullback_1h_enabled,
+        ema200_slope_bars_4h=mtf_cfg.ema200_slope_bars_4h,
+        ema21_pullback_low_mult=mtf_cfg.ema21_pullback_low_mult,
+        ema21_pullback_high_mult=mtf_cfg.ema21_pullback_high_mult,
         breakout_4h=mtf_cfg.breakout_4h,
         mean_rev_1h=mtf_cfg.mean_rev_1h,
+        funding_squeeze_1h=mtf_cfg.funding_squeeze_1h,
     )
     wf = evaluate_mtf_walk_forward(
         trades, split_cfg, risk_per_trade_pct=stress_cost.risk_per_trade_pct

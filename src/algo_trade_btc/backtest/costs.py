@@ -9,6 +9,8 @@ from typing import Literal
 import pandas as pd
 import yaml
 
+from algo_trade_btc.risk.sizing import HARD_MAX_RISK_FRACTION
+
 DEFAULT_CONFIG_PATH = Path("config/default.yaml")
 Side = Literal["LONG", "SHORT"]
 
@@ -74,9 +76,10 @@ class BacktestCostModel:
             )
         if self.touch_buffer_bps < 0:
             raise ValueError(f"touch_buffer_bps must be >= 0, got {self.touch_buffer_bps}")
-        if not (0.0 < self.risk_per_trade_pct <= 0.01):
+        if not (0.0 < self.risk_per_trade_pct <= HARD_MAX_RISK_FRACTION):
             raise ValueError(
-                f"risk_per_trade_pct must be in (0, 0.01], got {self.risk_per_trade_pct}"
+                f"risk_per_trade_pct must be in (0, {HARD_MAX_RISK_FRACTION}], "
+                f"got {self.risk_per_trade_pct}"
             )
 
 
@@ -91,7 +94,9 @@ def load_cost_model(config_path: Path = DEFAULT_CONFIG_PATH) -> BacktestCostMode
     fill_mode: Literal["immediate", "touch_limit"] = (
         "touch_limit" if fill_mode_raw == "touch_limit" else "immediate"
     )
-    return BacktestCostModel(
+    risk_cfg = raw.get("risk") or {}
+    max_risk_cfg = risk_cfg.get("max_risk_fraction_1r")
+    model = BacktestCostModel(
         fee_rate_maker=float(cfg.get("fee_rate_maker", 0.0)),
         fee_rate_taker=float(cfg.get("fee_rate_taker", 0.0)),
         slippage_bps_per_side=float(cfg["slippage_bps_per_side"]),
@@ -104,6 +109,12 @@ def load_cost_model(config_path: Path = DEFAULT_CONFIG_PATH) -> BacktestCostMode
         entry_fill_mode=fill_mode,
         touch_buffer_bps=float(cfg.get("touch_buffer_bps", 0.0)),
     )
+    if max_risk_cfg is not None and model.risk_per_trade_pct > float(max_risk_cfg):
+        raise ValueError(
+            f"backtest.risk_per_trade_pct ({model.risk_per_trade_pct}) exceeds "
+            f"risk.max_risk_fraction_1r ({float(max_risk_cfg)}) in {config_path}"
+        )
+    return model
 
 
 def is_entry_limit_filled(

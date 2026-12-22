@@ -52,3 +52,10 @@ def test_monte_carlo_recommends_lower_1r_when_dd95_above_25_pct() -> None:
 def test_monte_carlo_rejects_fewer_than_1000_iterations() -> None:
     with pytest.raises(ValueError, match="1000"):
         run_monte_carlo_dd95([1.0, -1.0], risk_per_trade_pct=0.005, iterations=500)
+
+
+def test_monte_carlo_accepts_3_pct_and_rejects_above_3_pct() -> None:
+    res = run_monte_carlo_dd95([1.0, -1.0] * 10, risk_per_trade_pct=0.03, iterations=1000, seed=42)
+    assert res["risk_per_trade_pct"] == pytest.approx(3.0)
+    with pytest.raises(ValueError, match="risk_per_trade_pct"):
+        run_monte_carlo_dd95([1.0, -1.0], risk_per_trade_pct=0.031, iterations=1000, seed=42)

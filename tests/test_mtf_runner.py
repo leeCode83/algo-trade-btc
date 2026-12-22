@@ -87,6 +87,7 @@ def test_lapis_1_config_loads_loss_cooldown_and_tp_maker() -> None:
     assert cfg.sl_atr_4h_mult == pytest.approx(1.5)
     assert cfg.tp_r_multiple == pytest.approx(1.5)
     assert cfg.macro_ema200_filter is True
+    assert cfg.allow_short is False
     assert cfg.breakout_4h.enabled is True
     assert cfg.breakout_4h.allow_short is False
     assert cfg.breakout_4h.lookback_bars_4h == 20
@@ -315,5 +316,46 @@ def test_breakout_allow_short_false_blocks_short_breakouts() -> None:
         rsi_max=100.0,
         breakout_4h=bo_no_short,
         macro_ema200_filter=True,
+    )
+    assert len(trades) == 0
+
+
+def test_load_mtf_strategy_config_reads_todo_2_3_breakeven_offset() -> None:
+    from algo_trade_btc.backtest.mtf_runner import load_mtf_strategy_config
+
+    cfg = load_mtf_strategy_config()
+    assert cfg.tp_r_multiple == 1.5
+    assert cfg.max_hold_bars_1h == 32
+    assert cfg.breakeven_trigger_r == 1.0
+    assert cfg.breakeven_offset_r == 0.0
+    assert cfg.unblock_funding_when_disabled is False
+    assert cfg.pullback_1h_enabled is True
+    assert cfg.ema200_slope_bars_4h == 0
+
+
+def test_pullback_1h_disabled_blocks_pullback_entries() -> None:
+    df_1h, funding_1h, df_4h, funding_4h, warmup_end = _make_synthetic_uptrend_pullback_data()
+    cm = BacktestCostModel(
+        fee_rate_maker=0.0,
+        fee_rate_taker=0.0,
+        slippage_bps_per_side=3.0,
+        entry_slippage_bps=0.0,
+        exit_slippage_bps=3.0,
+        tp_slippage_bps=0.0,
+        taker_latency_ms=300,
+        risk_per_trade_pct=0.005,
+        initial_capital=1000.0,
+    )
+    trades, _ = run_mtf_simulation(
+        df_1h,
+        funding_1h,
+        df_4h,
+        funding_4h,
+        warmup_end=warmup_end,
+        cost_model=cm,
+        sl_timeframe="4h",
+        sl_atr_4h_mult=1.5,
+        pullback_1h_enabled=False,
+        breakout_4h=Breakout4HConfig(enabled=False),
     )
     assert len(trades) == 0

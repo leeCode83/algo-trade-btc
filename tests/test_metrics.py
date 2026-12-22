@@ -37,13 +37,18 @@ def test_build_diagnostic_report_computes_all_8_metrics() -> None:
 
 
 def test_build_diagnostic_report_handles_zero_trades() -> None:
-    report = build_diagnostic_report([], total_hours=100.0, risk_per_trade_pct=0.01)
+    report = build_diagnostic_report([], total_hours=100.0, risk_per_trade_pct=0.03)
     assert report.gross_r == 0.0
     assert report.net_r == 0.0
     assert report.long_trades == 0
     assert report.short_trades == 0
     assert report.exposure_pct == 0.0
-    assert report.risk_per_trade_pct == pytest.approx(1.0)
+    assert report.risk_per_trade_pct == pytest.approx(3.0)
+
+
+def test_build_diagnostic_report_rejects_risk_above_3_pct() -> None:
+    with pytest.raises(ValueError, match="risk_per_trade_pct"):
+        build_diagnostic_report([], total_hours=100.0, risk_per_trade_pct=0.031)
 
 
 def test_format_diagnostic_report_contains_all_8_lines() -> None:

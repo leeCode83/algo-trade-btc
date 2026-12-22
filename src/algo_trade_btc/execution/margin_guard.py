@@ -13,8 +13,11 @@ import yaml
 from dotenv import load_dotenv
 
 from algo_trade_btc.execution.market_specs import DEFAULT_CONFIG_PATH, fetch_market_spec
+from algo_trade_btc.risk.limits import HARD_MAX_LEVERAGE as _RISK_HARD_MAX_LEVERAGE
+from algo_trade_btc.risk.limits import compute_optimal_leverage
 
-HARD_MAX_LEVERAGE = 5
+HARD_MAX_LEVERAGE = int(_RISK_HARD_MAX_LEVERAGE)
+DEFAULT_LONG_LEVERAGE = 5
 ISOLATED_MARGIN_MODE = lighter.SignerClient.ISOLATED_MARGIN_MODE
 
 
@@ -147,9 +150,19 @@ def load_margin_settings(config_path: Path = DEFAULT_CONFIG_PATH) -> MarginSetti
 
     symbol = str(market_cfg.get("symbol", "")).strip()
     margin_mode = int(market_cfg.get("margin_mode", ISOLATED_MARGIN_MODE))
-    max_leverage_long = int(risk_cfg.get("max_leverage_long", 3))
-    max_leverage_short = int(risk_cfg.get("max_leverage_short", HARD_MAX_LEVERAGE))
-    # Default startup leverage respects the stricter Long cap so both directions stay safe.
+    max_leverage_long = int(risk_cfg.get("max_leverage_long", DEFAULT_LONG_LEVERAGE))
+    max_leverage_short = int(risk_cfg.get("max_leverage_short", DEFAULT_LONG_LEVERAGE))
+    dynamic_cap = int(risk_cfg.get("dynamic_leverage_cap", HARD_MAX_LEVERAGE))
+    if max_leverage_long > HARD_MAX_LEVERAGE or max_leverage_short > HARD_MAX_LEVERAGE:
+        raise ValueError(
+            f"Configured leverage (long={max_leverage_long}x, short={max_leverage_short}x) "
+            f"exceeds HARD_MAX_LEVERAGE={HARD_MAX_LEVERAGE}x"
+        )
+    if dynamic_cap > HARD_MAX_LEVERAGE or dynamic_cap < 1:
+        raise ValueError(
+            f"dynamic_leverage_cap={dynamic_cap}x violates safe bounds [1x, {HARD_MAX_LEVERAGE}x]"
+        )
+    # Default startup leverage uses safe Long cap (5x); max_leverage caps dynamic sizing (<= 8x).
     safe_leverage = min(max_leverage_long, max_leverage_short, HARD_MAX_LEVERAGE)
 
     if not symbol:
@@ -163,7 +176,40 @@ def load_margin_settings(config_path: Path = DEFAULT_CONFIG_PATH) -> MarginSetti
         symbol=symbol,
         margin_mode=margin_mode,
         leverage=safe_leverage,
-        max_leverage=HARD_MAX_LEVERAGE,
+        max_leverage=dynamic_cap,
+    )
+
+
+def resolve_trade_margin_settings(
+    base_settings: MarginSettings,
+    *,
+    risk_fraction: float,
+    sl_distance_pct: float,
+    max_margin_share: float = 0.50,
+    min_buffer_mult: float = 2.0,
+) -> MarginSettings:
+    """Return validated trade-level ``MarginSettings`` using dynamic ``L_optimal`` <= 8x."""
+    optimal_lev = compute_optimal_leverage(
+        risk_fraction=risk_fraction,
+        sl_distance_pct=sl_distance_pct,
+        max_margin_share=max_margin_share,
+        min_buffer_mult=min_buffer_mult,
+        leverage_cap=min(base_settings.max_leverage, HARD_MAX_LEVERAGE),
+    )
+    validate_margin_settings(
+        base_settings.margin_mode,
+        optimal_lev,
+        max_leverage=base_settings.max_leverage,
+    )
+    return MarginSettings(
+        base_url=base_settings.base_url,
+        account_index=base_settings.account_index,
+        api_key_index=base_settings.api_key_index,
+        api_private_key=base_settings.api_private_key,
+        symbol=base_settings.symbol,
+        margin_mode=base_settings.margin_mode,
+        leverage=optimal_lev,
+        max_leverage=min(base_settings.max_leverage, HARD_MAX_LEVERAGE),
     )
 
 

@@ -1,12 +1,16 @@
 """Offline unit tests for isolated margin and leverage guardrails (todo 1.5)."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from algo_trade_btc.execution.margin_guard import (
+    HARD_MAX_LEVERAGE,
     MarginSettings,
     compute_margin_fraction,
+    load_margin_settings,
+    resolve_trade_margin_settings,
     validate_margin_settings,
     verify_position_margin,
 )
@@ -37,8 +41,10 @@ def test_compute_margin_fraction_matches_lighter_formula() -> None:
 
 
 def test_validate_margin_settings_accepts_isolated_within_cap() -> None:
+    assert HARD_MAX_LEVERAGE == 8
     validate_margin_settings(1, 3, max_leverage=3)
     validate_margin_settings(1, 5, max_leverage=5)
+    validate_margin_settings(1, 8, max_leverage=8)
 
 
 def test_validate_margin_settings_rejects_cross_margin() -> None:
@@ -46,11 +52,13 @@ def test_validate_margin_settings_rejects_cross_margin() -> None:
         validate_margin_settings(0, 3)
 
 
-def test_validate_margin_settings_rejects_excessive_leverage() -> None:
+def test_validate_margin_settings_rejects_excessive_leverage_and_15x() -> None:
     with pytest.raises(ValueError, match="safe bounds"):
-        validate_margin_settings(1, 6, max_leverage=6)
+        validate_margin_settings(1, 9, max_leverage=9)
     with pytest.raises(ValueError, match="safe bounds"):
-        validate_margin_settings(1, 4, max_leverage=3)
+        validate_margin_settings(1, 15, max_leverage=15)
+    with pytest.raises(ValueError, match="safe bounds"):
+        validate_margin_settings(1, 6, max_leverage=5)
 
 
 def test_verify_position_margin_passes_for_isolated_3x() -> None:
@@ -97,3 +105,48 @@ def test_margin_settings_repr_hides_private_key() -> None:
         leverage=3,
     )
     assert "super-secret-value-never-log" not in repr(settings)
+
+
+def test_resolve_trade_margin_settings_and_reject_15x_yaml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = MarginSettings(
+        base_url="https://api.testnet.lighter.xyz",
+        account_index=1,
+        api_key_index=0,
+        api_private_key="secret",
+        symbol="BTC",
+        margin_mode=1,
+        leverage=5,
+        max_leverage=8,
+    )
+    resolved_tight = resolve_trade_margin_settings(
+        base, risk_fraction=0.03, sl_distance_pct=0.0102
+    )
+    assert resolved_tight.leverage == 8
+    resolved_wide = resolve_trade_margin_settings(
+        base, risk_fraction=0.03, sl_distance_pct=0.0832
+    )
+    assert resolved_wide.leverage == 5
+
+    monkeypatch.setenv("LIGHTER_BASE_URL", "https://testnet.zklighter.elliot.ai")
+    monkeypatch.setenv("LIGHTER_ACCOUNT_INDEX", "1")
+    monkeypatch.setenv("LIGHTER_API_KEY_INDEX", "0")
+    monkeypatch.setenv("LIGHTER_API_PRIVATE_KEY", "abc")
+
+    bad_cfg = tmp_path / "bad_15x.yaml"
+    bad_cfg.write_text(
+        "\n".join(
+            [
+                "market:",
+                "  symbol: BTC",
+                "  margin_mode: 1",
+                "risk:",
+                "  max_leverage_long: 15",
+                "  max_leverage_short: 5",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="HARD_MAX_LEVERAGE"):
+        load_margin_settings(bad_cfg)

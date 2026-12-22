@@ -10,6 +10,7 @@ from algo_trade_btc.execution.scaling import (
     scale_size,
     unscale_price,
     unscale_size,
+    validate_min_order_constraints,
 )
 
 BTC_SPEC = MarketSpec(
@@ -100,3 +101,35 @@ def test_rejects_invalid_inputs(bad_value: object) -> None:
         scale_price(bad_value, BTC_SPEC)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         scale_size(bad_value, BTC_SPEC)  # type: ignore[arg-type]
+
+
+def test_validate_min_order_constraints_checks_rounded_base_and_quote() -> None:
+    spec_10 = MarketSpec(
+        symbol="BTC",
+        market_id=1,
+        price_decimals=1,
+        size_decimals=5,
+        price_step=Decimal("0.1"),
+        amount_step=Decimal("0.00001"),
+        min_base_amount=Decimal("0.0001"),
+        min_quote_amount=Decimal("10"),
+        market_type="perp",
+        status="active",
+    )
+    # 15.0 USDC at 100,000 -> 0.00015 BTC (15 lots), notional 15.0 >= 10 -> PASS
+    scaled, notional = validate_min_order_constraints(15.0, 100_000.0, spec_10)
+    assert scaled == 15
+    assert notional == Decimal("15.00000")
+
+    # 10.5 USDC at 100,000 -> raw 0.000105 -> ROUND_DOWN 0.00010 BTC = 10.0 USDC -> PASS
+    scaled_edge, notional_edge = validate_min_order_constraints(10.5, 100_000.0, spec_10)
+    assert scaled_edge == 10
+    assert notional_edge == Decimal("10.00000")
+
+    # 9.99 USDC at 50,000 -> 0.00019 BTC (>= 0.0001 BTC) BUT notional 9.50 < 10 USDC -> FAIL
+    with pytest.raises(ValueError, match="min_quote_amount"):
+        validate_min_order_constraints(9.99, 50_000.0, spec_10)
+
+    # 11.0 USDC at 120,000 -> raw 0.0000916 -> ROUND_DOWN 0.00009 < 0.0001 BTC -> FAIL
+    with pytest.raises(ValueError, match="min_base_amount"):
+        validate_min_order_constraints(11.0, 120_000.0, spec_10)
