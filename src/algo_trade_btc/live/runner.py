@@ -61,12 +61,29 @@ def resolve_execution_mode(env_value: str | None) -> str:
 
 
 def load_seed_datasets(processed_dir: Path = PROCESSED_DIR):
-    """Load processed parquet candles and funding as the builder's seed window."""
+    """Load processed parquet candles and funding as the builder's seed window.
+
+    Candles are trimmed to the funding horizon (the funding parquet can end one
+    hour before the candle feed); the REST backfill then covers everything from
+    this boundary to now, so the builder's coverage check always passes.
+    """
     df_1h = pd.read_parquet(processed_dir / "btcusdt_perp_1h.parquet")
     df_4h = pd.read_parquet(processed_dir / "btcusdt_perp_4h.parquet")
     funding_raw = pd.read_parquet(processed_dir / "btcusdt_perp_funding_1h.parquet")
     funding_1h = funding_raw.set_index("timestamp")["funding_rate_1h"].astype("float64")
     df_4h = df_4h.sort_values("timestamp").reset_index(drop=True)
+
+    horizon = min(
+        pd.Timestamp(df_1h["timestamp"].iloc[-1]),
+        pd.Timestamp(funding_1h.index[-1]),
+    )
+    df_1h = df_1h.loc[df_1h["timestamp"] <= horizon].reset_index(drop=True)
+    df_4h = df_4h.loc[df_4h["timestamp"] <= horizon].reset_index(drop=True)
+    funding_1h = funding_1h.loc[:horizon]
+    if df_1h.empty or df_4h.empty:
+        raise ValueError(
+            f"seed datasets are empty after trimming to the funding horizon {horizon}"
+        )
     funding_4h = (
         funding_1h.resample("4h")
         .sum()

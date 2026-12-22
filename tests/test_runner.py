@@ -41,3 +41,18 @@ def test_load_seed_datasets_reads_processed_parquet():
     assert str(df_1h["timestamp"].dt.tz) == "UTC"
     assert not funding_1h.empty and not funding_4h.empty
     assert df_1h["timestamp"].is_monotonic_increasing
+    # The seed must satisfy the builder's funding-coverage check (startup gate).
+    assert funding_1h.index[-1] >= df_1h["timestamp"].iloc[-1]
+
+    from algo_trade_btc.backtest.mtf_runner import MtfStrategyConfig
+    from algo_trade_btc.live.context import LiveContextBuilder, RouterParams
+
+    builder = LiveContextBuilder(
+        df_1h=df_1h.iloc[-4000:],
+        funding_1h=funding_1h.iloc[-4000:],
+        df_4h=df_4h.iloc[-1000:],
+        funding_4h=funding_4h.iloc[-1000:],
+        strategy=MtfStrategyConfig(),
+        router=RouterParams(),
+    )
+    assert builder.is_ready
