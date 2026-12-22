@@ -136,6 +136,10 @@ class MtfStrategyConfig:
     rsi_max: float = 60.0
     loss_cooldown_bars: int = 8
     unblock_funding_when_disabled: bool = False
+    pullback_1h_enabled: bool = True
+    ema200_slope_bars_4h: int = 0
+    ema21_pullback_low_mult: float = 0.99
+    ema21_pullback_high_mult: float = 1.003
     breakout_4h: Breakout4HConfig = field(default_factory=Breakout4HConfig)
     mean_rev_1h: MeanRev1HConfig = field(default_factory=MeanRev1HConfig)
     funding_squeeze_1h: FundingSqueeze1HConfig = field(default_factory=FundingSqueeze1HConfig)
@@ -152,6 +156,15 @@ class MtfStrategyConfig:
         if self.loss_cooldown_bars < 0:
             raise ValueError(
                 f"loss_cooldown_bars must be >= 0, got {self.loss_cooldown_bars}"
+            )
+        if self.ema200_slope_bars_4h < 0:
+            raise ValueError(
+                f"ema200_slope_bars_4h must be >= 0, got {self.ema200_slope_bars_4h}"
+            )
+        if not (0.0 < self.ema21_pullback_low_mult <= self.ema21_pullback_high_mult):
+            raise ValueError(
+                "ema21_pullback multipliers must satisfy 0 < low <= high, got "
+                f"{self.ema21_pullback_low_mult}, {self.ema21_pullback_high_mult}"
             )
 
 
@@ -208,6 +221,10 @@ def load_mtf_strategy_config(config_path: Path = DEFAULT_CONFIG_PATH) -> MtfStra
         rsi_max=float(cfg.get("rsi_max", 60.0)),
         loss_cooldown_bars=int(cfg.get("loss_cooldown_bars", 8)),
         unblock_funding_when_disabled=bool(cfg.get("unblock_funding_when_disabled", False)),
+        pullback_1h_enabled=bool(cfg.get("pullback_1h_enabled", True)),
+        ema200_slope_bars_4h=int(cfg.get("ema200_slope_bars_4h", 0)),
+        ema21_pullback_low_mult=float(cfg.get("ema21_pullback_low_mult", 0.99)),
+        ema21_pullback_high_mult=float(cfg.get("ema21_pullback_high_mult", 1.003)),
         breakout_4h=breakout,
         mean_rev_1h=mean_rev,
         funding_squeeze_1h=funding_sq,
@@ -234,6 +251,9 @@ def _resolve_mtf_entry_signal(
     breakout_cfg: Breakout4HConfig,
     macro_ema200_filter: bool = False,
     allow_short: bool = True,
+    pullback_1h_enabled: bool = True,
+    ema21_pullback_low_mult: float = 0.99,
+    ema21_pullback_high_mult: float = 1.003,
     mean_rev_cfg: MeanRev1HConfig | None = None,
     funding_sq_cfg: FundingSqueeze1HConfig | None = None,
 ) -> tuple[str, float, float, int, float] | None:
@@ -249,16 +269,34 @@ def _resolve_mtf_entry_signal(
 
     # Priority 1: 1H pullback aligned with closed 4H TRENDING regime.
     if (
-        regime_val == Regime.TRENDING.value
+        pullback_1h_enabled
+        and regime_val == Regime.TRENDING.value
         and float(row["volume"]) >= vol_base
         and rsi_min <= rsi <= rsi_max
     ):
-        up_trend = float(row["ema_20_4h"]) > float(row["ema_50_4h"]) > ema200_4h
-        dn_trend = float(row["ema_20_4h"]) < float(row["ema_50_4h"]) < ema200_4h
+        slope_up_ok = bool(row.get("ema200_slope_up_4h", True))
+        slope_dn_ok = bool(row.get("ema200_slope_dn_4h", True))
+        up_trend = (
+            float(row["ema_20_4h"]) > float(row["ema_50_4h"]) > ema200_4h and slope_up_ok
+        )
+        dn_trend = (
+            float(row["ema_20_4h"]) < float(row["ema_50_4h"]) < ema200_4h and slope_dn_ok
+        )
         side: str | None = None
-        if up_trend and macro_long_ok and e21 * 0.99 <= close <= e21 * 1.003:
+        if (
+            up_trend
+            and macro_long_ok
+            and e21 * ema21_pullback_low_mult <= close <= e21 * ema21_pullback_high_mult
+        ):
             side = "LONG"
-        elif allow_short and dn_trend and macro_short_ok and e21 * 0.997 <= close <= e21 * 1.01:
+        elif (
+            allow_short
+            and dn_trend
+            and macro_short_ok
+            and e21 * (2.0 - ema21_pullback_high_mult)
+            <= close
+            <= e21 * (2.0 - ema21_pullback_low_mult)
+        ):
             side = "SHORT"
         if side is not None:
             r_dist = atr_4h * sl_atr_4h_mult if sl_timeframe == "4h" else atr_1h * sl_atr_mult
@@ -373,6 +411,10 @@ def run_mtf_simulation(
     rsi_max: float = 60.0,
     loss_cooldown_bars: int = 8,
     unblock_funding_when_disabled: bool = False,
+    pullback_1h_enabled: bool = True,
+    ema200_slope_bars_4h: int = 0,
+    ema21_pullback_low_mult: float = 0.99,
+    ema21_pullback_high_mult: float = 1.003,
     breakout_4h: Breakout4HConfig | None = None,
     mean_rev_1h: MeanRev1HConfig | None = None,
     funding_squeeze_1h: FundingSqueeze1HConfig | None = None,
@@ -396,13 +438,23 @@ def run_mtf_simulation(
     don_hi = df_4h["high"].shift(1).rolling(lb, min_periods=lb).max()
     don_lo = df_4h["low"].shift(1).rolling(lb, min_periods=lb).min()
 
+    ema200_s = sensors_4h["ema_200"]
+    if ema200_slope_bars_4h > 0:
+        slope_up = (ema200_s > ema200_s.shift(ema200_slope_bars_4h)).fillna(False)
+        slope_dn = (ema200_s < ema200_s.shift(ema200_slope_bars_4h)).fillna(False)
+    else:
+        slope_up = pd.Series(True, index=df_4h.index)
+        slope_dn = pd.Series(True, index=df_4h.index)
+
     ctx_4h = pd.DataFrame(
         {
             "timestamp": df_4h["timestamp"].to_numpy(),
             "active_regime": active_4h.to_numpy(),
             "ema_20_4h": sensors_4h["ema_20"].to_numpy(),
             "ema_50_4h": sensors_4h["ema_50"].to_numpy(),
-            "ema_200_4h": sensors_4h["ema_200"].to_numpy(),
+            "ema_200_4h": ema200_s.to_numpy(),
+            "ema200_slope_up_4h": slope_up.to_numpy(),
+            "ema200_slope_dn_4h": slope_dn.to_numpy(),
             "atr_14_4h": sensors_4h["atr_14"].to_numpy(),
             "funding_pct_180d": sensors_4h["funding_pct_180d"].to_numpy(),
             "close_4h": df_4h["close"].to_numpy(),
@@ -567,6 +619,9 @@ def run_mtf_simulation(
             breakout_cfg=bo_cfg,
             macro_ema200_filter=macro_ema200_filter,
             allow_short=allow_short,
+            pullback_1h_enabled=pullback_1h_enabled,
+            ema21_pullback_low_mult=ema21_pullback_low_mult,
+            ema21_pullback_high_mult=ema21_pullback_high_mult,
             mean_rev_cfg=mean_rev_1h,
             funding_sq_cfg=funding_squeeze_1h,
         )
@@ -729,6 +784,10 @@ def main() -> None:
         rsi_max=mtf_cfg.rsi_max,
         loss_cooldown_bars=mtf_cfg.loss_cooldown_bars,
         unblock_funding_when_disabled=mtf_cfg.unblock_funding_when_disabled,
+        pullback_1h_enabled=mtf_cfg.pullback_1h_enabled,
+        ema200_slope_bars_4h=mtf_cfg.ema200_slope_bars_4h,
+        ema21_pullback_low_mult=mtf_cfg.ema21_pullback_low_mult,
+        ema21_pullback_high_mult=mtf_cfg.ema21_pullback_high_mult,
         breakout_4h=mtf_cfg.breakout_4h,
         mean_rev_1h=mtf_cfg.mean_rev_1h,
         funding_squeeze_1h=mtf_cfg.funding_squeeze_1h,
