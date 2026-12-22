@@ -106,6 +106,7 @@ class GuardrailConfig:
 class LiveConfig:
     """Connection, state, and execution tunables for the live engine."""
 
+    ws_url: str = ""  # empty = derive wss://<host>/stream from LIGHTER_BASE_URL
     ws_ping_interval_s: float = 60.0
     ws_reconnect_delay_s: float = 5.0
     rest_max_requests_per_min: int = 45
@@ -149,6 +150,7 @@ def load_live_config(config_path: Path = DEFAULT_CONFIG_PATH) -> LiveConfig:
     chaser_raw = cfg.get("chaser") or {}
     guard_raw = cfg.get("guardrails") or {}
     return LiveConfig(
+        ws_url=str(cfg.get("ws_url", "")),
         ws_ping_interval_s=float(cfg.get("ws_ping_interval_s", 60.0)),
         ws_reconnect_delay_s=float(cfg.get("ws_reconnect_delay_s", 5.0)),
         rest_max_requests_per_min=int(cfg.get("rest_max_requests_per_min", 45)),

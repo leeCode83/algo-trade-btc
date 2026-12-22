@@ -13,7 +13,8 @@ The project is built with a strict **safety-first** and **anti-overfitting** pip
 | **Groups 1–5** | Repo setup, Lighter Testnet margin/spec checks, historical data pipeline, honest `T+1` backtester, risk & compounding engine, deterministic 4H regime router, and strategy modules | Complete |
 | **Group 6 (6.1–6.6)** | Research validation (`80%` data): Walk-Forward, Monte Carlo (`dd95`), parameter sensitivity, `2x` slippage stress test, and experiment logging | Completed for earlier Long-only candidates; the current LONG+SHORT configuration fails Monte Carlo (6.3) and has no 6.4–6.5 run |
 | **Group 6.7** | Blind **Holdout** (`20%` final data) pass/fail check | **Failed** (`4/4` looks used, `0` passed) |
-| **Groups 7–8** | Live Lighter execution engine (WebSocket, Post-Only chaser, 5 guardrails, SQLite crash recovery), 30-day Testnet run, and 60-day micro-capital Mainnet rollout | Blocked by 6.7 |
+| **Group 7 (7.1–7.5)** | Live execution engine: WebSocket client, bounded Post-Only chaser, protected exits, 5 guardrails, SQLite crash recovery, DRY_RUN paper trading | **Implemented** (`live/` package, offline-tested); the live numeric targets (observed REST rate limit, reconnects, uptime, 30-day Testnet run) stay open until a session is run with user approval |
+| **Groups 8** | 60-day micro-capital Mainnet rollout | Out of scope (blocked by 6.7) |
 
 ---
 
@@ -151,7 +152,8 @@ flowchart TD
 │   ├── strategies/           # 6-module strategy specs & signal evaluator
 │   ├── risk/                 # 1R sizing, leverage/margin limits, daily guard, HWM & DD throttle
 │   ├── execution/            # Lighter market specs, integer scaling, isolated margin guard
-│   └── backtest/             # T+1 simulator, MTF runner, Walk-Forward, Monte Carlo, stress tests
+│   ├── backtest/             # T+1 simulator, MTF runner, Walk-Forward, Monte Carlo, stress tests
+│   └── live/                 # WS stream, paper/testnet brokers, engine, guardrails, runner
 └── tests/                    # Automated pytest suite
 ```
 
@@ -172,3 +174,19 @@ cp .env.example .env
 uv run pytest
 uv run ruff check
 ```
+
+### Paper Trading (DRY_RUN, todo 7.6)
+
+The engine can be started and stopped at will; every state change is persisted to
+SQLite (`data/live/state.db`), so restarting a killed session resumes cleanly.
+
+```bash
+# .env: EXECUTION_MODE=DRY_RUN (default) — live Testnet market data via WebSocket,
+# orders simulated locally, no private keys used and nothing is sent to the exchange.
+uv run python -m algo_trade_btc.live.runner
+```
+
+`EXECUTION_MODE=TESTNET` (real Testnet orders through the bounded Post-Only chaser
+and reduceOnly SL/TP) is implemented but its SignerClient wiring is not enabled
+yet, and `MAINNET` is refused outright. Paper-trade results are engineering
+validation only — the current strategy has **not** passed the Holdout gate.
