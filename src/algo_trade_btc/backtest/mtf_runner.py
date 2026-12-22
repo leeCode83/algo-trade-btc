@@ -231,7 +231,7 @@ def load_mtf_strategy_config(config_path: Path = DEFAULT_CONFIG_PATH) -> MtfStra
     )
 
 
-def _resolve_mtf_entry_signal(
+def resolve_mtf_entry_signal(
     row: pd.Series,
     *,
     close: float,
@@ -257,7 +257,11 @@ def _resolve_mtf_entry_signal(
     mean_rev_cfg: MeanRev1HConfig | None = None,
     funding_sq_cfg: FundingSqueeze1HConfig | None = None,
 ) -> tuple[str, float, float, int, float] | None:
-    """Resolve Priority 1 (1H TrendPullback) then Priority 2 (4H Range Breakout) causally."""
+    """Resolve Priority 1 (1H TrendPullback) then Priority 2 (4H Range Breakout) causally.
+
+    Public so the live/paper engine evaluates signals through the exact same
+    pure function as the backtest (one source of truth; todo 7.x signal parity).
+    """
     regime_val = str(row["active_regime"])
     if regime_val == Regime.HIGH_VOL_CHAOS.value:
         return None
@@ -387,6 +391,70 @@ def align_closed_4h_to_1h(df_1h: pd.DataFrame, df_4h_ctx: pd.DataFrame) -> pd.Da
     )
 
 
+def build_4h_context(
+    df_4h: pd.DataFrame,
+    sensors_4h: pd.DataFrame,
+    active_4h: pd.Series,
+    *,
+    breakout_lookback_bars_4h: int,
+    ema200_slope_bars_4h: int = 0,
+) -> pd.DataFrame:
+    """Assemble the causal 4H context frame consumed by ``resolve_mtf_entry_signal``.
+
+    Public so the live engine builds context identically to the backtest. Donchian
+    extremes are shifted by 1 closed 4H bar so breakout comparisons have 0 look-ahead.
+    """
+    if breakout_lookback_bars_4h <= 0:
+        raise ValueError(
+            f"breakout_lookback_bars_4h must be > 0, got {breakout_lookback_bars_4h}"
+        )
+    if ema200_slope_bars_4h < 0:
+        raise ValueError(f"ema200_slope_bars_4h must be >= 0, got {ema200_slope_bars_4h}")
+
+    lb = breakout_lookback_bars_4h
+    don_hi = df_4h["high"].shift(1).rolling(lb, min_periods=lb).max()
+    don_lo = df_4h["low"].shift(1).rolling(lb, min_periods=lb).min()
+
+    ema200_s = sensors_4h["ema_200"]
+    if ema200_slope_bars_4h > 0:
+        slope_up = (ema200_s > ema200_s.shift(ema200_slope_bars_4h)).fillna(False)
+        slope_dn = (ema200_s < ema200_s.shift(ema200_slope_bars_4h)).fillna(False)
+    else:
+        slope_up = pd.Series(True, index=df_4h.index)
+        slope_dn = pd.Series(True, index=df_4h.index)
+
+    return pd.DataFrame(
+        {
+            "timestamp": df_4h["timestamp"].to_numpy(),
+            "active_regime": active_4h.to_numpy(),
+            "ema_20_4h": sensors_4h["ema_20"].to_numpy(),
+            "ema_50_4h": sensors_4h["ema_50"].to_numpy(),
+            "ema_200_4h": ema200_s.to_numpy(),
+            "ema200_slope_up_4h": slope_up.to_numpy(),
+            "ema200_slope_dn_4h": slope_dn.to_numpy(),
+            "atr_14_4h": sensors_4h["atr_14"].to_numpy(),
+            "funding_pct_180d": sensors_4h["funding_pct_180d"].to_numpy(),
+            "close_4h": df_4h["close"].to_numpy(),
+            "donchian_high_4h": don_hi.to_numpy(),
+            "donchian_low_4h": don_lo.to_numpy(),
+        }
+    )
+
+
+def compute_mtf_indicators(merged: pd.DataFrame) -> pd.DataFrame:
+    """Add ema21 / atr14 / rsi14 / volume MA columns to the merged 1H frame.
+
+    The volume baseline is shifted by 1 bar so the current candle never inflates
+    its own 20-bar average (0 look-ahead).
+    """
+    out = merged.copy()
+    out["ema21"] = merged["close"].ewm(span=21, adjust=False).mean()
+    out["atr14"] = _compute_atr(merged, 14)
+    out["rsi14"] = _compute_rsi(merged["close"], 14)
+    out["vol_ma20"] = merged["volume"].shift(1).rolling(20, min_periods=20).mean()
+    return out
+
+
 def run_mtf_simulation(
     df_1h: pd.DataFrame,
     funding_1h: pd.Series,
@@ -433,42 +501,14 @@ def run_mtf_simulation(
         classify_regime_series(sensors_4h, funding_extreme_enabled=funding_extreme_enabled)
     )
 
-    # Shift Donchian extremes by 1 closed 4H bar so breakout comparisons have 0 look-ahead.
-    lb = bo_cfg.lookback_bars_4h
-    don_hi = df_4h["high"].shift(1).rolling(lb, min_periods=lb).max()
-    don_lo = df_4h["low"].shift(1).rolling(lb, min_periods=lb).min()
-
-    ema200_s = sensors_4h["ema_200"]
-    if ema200_slope_bars_4h > 0:
-        slope_up = (ema200_s > ema200_s.shift(ema200_slope_bars_4h)).fillna(False)
-        slope_dn = (ema200_s < ema200_s.shift(ema200_slope_bars_4h)).fillna(False)
-    else:
-        slope_up = pd.Series(True, index=df_4h.index)
-        slope_dn = pd.Series(True, index=df_4h.index)
-
-    ctx_4h = pd.DataFrame(
-        {
-            "timestamp": df_4h["timestamp"].to_numpy(),
-            "active_regime": active_4h.to_numpy(),
-            "ema_20_4h": sensors_4h["ema_20"].to_numpy(),
-            "ema_50_4h": sensors_4h["ema_50"].to_numpy(),
-            "ema_200_4h": ema200_s.to_numpy(),
-            "ema200_slope_up_4h": slope_up.to_numpy(),
-            "ema200_slope_dn_4h": slope_dn.to_numpy(),
-            "atr_14_4h": sensors_4h["atr_14"].to_numpy(),
-            "funding_pct_180d": sensors_4h["funding_pct_180d"].to_numpy(),
-            "close_4h": df_4h["close"].to_numpy(),
-            "donchian_high_4h": don_hi.to_numpy(),
-            "donchian_low_4h": don_lo.to_numpy(),
-        }
+    ctx_4h = build_4h_context(
+        df_4h,
+        sensors_4h,
+        active_4h,
+        breakout_lookback_bars_4h=bo_cfg.lookback_bars_4h,
+        ema200_slope_bars_4h=ema200_slope_bars_4h,
     )
-    merged = align_closed_4h_to_1h(df_1h, ctx_4h)
-
-    ema21 = merged["close"].ewm(span=21, adjust=False).mean()
-    atr14 = _compute_atr(merged, 14)
-    rsi14 = _compute_rsi(merged["close"], 14)
-    # Shift volume baseline by 1 bar so the current candle never inflates its own MA.
-    vol_ma = merged["volume"].shift(1).rolling(20, min_periods=20).mean()
+    merged = compute_mtf_indicators(align_closed_4h_to_1h(df_1h, ctx_4h))
 
     funding_arr = funding_1h.to_numpy(dtype="float64")
     trades: list[TradeRecord] = []
@@ -594,16 +634,18 @@ def run_mtf_simulation(
             continue
 
         row = merged.iloc[i]
-        atr_1h = float(atr14.iloc[i])
+        atr_1h = float(row["atr14"])
         atr_4h = float(row["atr_14_4h"])
         if not np.isfinite(atr_1h) or atr_1h <= 0 or not np.isfinite(atr_4h) or atr_4h <= 0:
             continue
-        vol_base = float(vol_ma.iloc[i]) if np.isfinite(vol_ma.iloc[i]) else 0.0
-        rsi = float(rsi14.iloc[i])
-        signal = _resolve_mtf_entry_signal(
+        vol_base = (
+            float(row["vol_ma20"]) if np.isfinite(row["vol_ma20"]) else 0.0
+        )
+        rsi = float(row["rsi14"])
+        signal = resolve_mtf_entry_signal(
             row,
             close=float(row["close"]),
-            e21=float(ema21.iloc[i]),
+            e21=float(row["ema21"]),
             atr_1h=atr_1h,
             atr_4h=atr_4h,
             vol_base=vol_base,
