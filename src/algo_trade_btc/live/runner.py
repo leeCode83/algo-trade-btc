@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+import time
 from pathlib import Path
 
 import lighter
@@ -287,18 +288,26 @@ async def run_session() -> int:
     last_funding_rate = last_rate
     session_trades = 0
     exit_code = 0
+    stats_interval_s = 60.0
+    last_stats_s = time.monotonic()
     print("session running; press Ctrl+C to stop")
     try:
         while True:
             try:
-                event = await asyncio.wait_for(queue.get(), timeout=60.0)
+                event = await asyncio.wait_for(queue.get(), timeout=5.0)
             except TimeoutError:
-                # Periodic observability line for the 7.1/7.6 live numeric targets.
+                event = None
+            # Wall-clock stats line so a busy market_stats stream cannot starve it
+            # (observability for the 7.1/7.6 live numeric targets).
+            now_s = time.monotonic()
+            if now_s - last_stats_s >= stats_interval_s:
                 print(
                     f"[stats] ws={client.stats} rest_acquires={rate_limiter.calls_made} "
                     f"rest_window={len(rate_limiter._events)}",
                     flush=True,
                 )
+                last_stats_s = now_s
+            if event is None:
                 continue
             if isinstance(event, CandleClosed):
                 candle_ms = int(event.candle.timestamp.timestamp() * 1000)
