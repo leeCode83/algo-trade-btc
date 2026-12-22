@@ -346,8 +346,12 @@ def _summarize_df(name: str, df: pd.DataFrame) -> dict[str, Any]:
     }
 
 
-async def download_and_build_datasets(config: DataConfig) -> dict[str, Any]:
-    """Download Binance Vision BTC perp archives and write normalized Parquet files."""
+async def download_and_build_datasets(
+    config: DataConfig,
+    *,
+    include_metrics: bool = True,
+) -> dict[str, Any]:
+    """Download Binance Vision perp archives and write normalized Parquet files."""
     config.raw_dir.mkdir(parents=True, exist_ok=True)
     config.processed_dir.mkdir(parents=True, exist_ok=True)
     sym_lower = config.symbol.lower()
@@ -394,6 +398,10 @@ async def download_and_build_datasets(config: DataConfig) -> dict[str, Any]:
     funding_1h.to_parquet(funding_out, index=False)
     summary["datasets"].append(_summarize_df(funding_out.name, funding_1h))
 
+    if not include_metrics:
+        return summary
+
+    days = iter_days(config.start_date, config.end_date)
     metrics_specs = [
         (
             build_metrics_url(config.symbol, d),
