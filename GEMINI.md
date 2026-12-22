@@ -5,8 +5,8 @@ BTC perpetual futures algorithmic trading bot (Long & Short) targeting **Lighter
 ## Context Pointers
 
 Load these project files on demand rather than restating them here:
-- `todo-dev-algo-trade.md` — Read when choosing the next task, checking numeric Go/No-Go targets, or marking a phase item `[x]`.
-- `laporan-riset-bot-btc-lighter.md` — Read when implementing Lighter API/SDK details, risk/compounding formulas, the deterministic regime router, strategy blueprints, or validation rules.
+- `docs/todo-dev-algo-trade.md` — Read when choosing the next task, checking numeric Go/No-Go targets, or marking a phase item `[x]`.
+- `docs/laporan-riset-bot-btc-lighter.md` — Read when implementing Lighter API/SDK details, risk/compounding formulas, the deterministic regime router, strategy blueprints, or validation rules.
 
 ## Communication with the User
 
@@ -22,7 +22,7 @@ Load these project files on demand rather than restating them here:
 
 ## Workflow & Experiment Discipline
 
-- Follow the phase order in `todo-dev-algo-trade.md` (Groups 1–8) as the primary roadmap; skip ahead only when the user explicitly asks for a quick experiment.
+- Follow the phase order in `docs/todo-dev-algo-trade.md` (Groups 1–8) as the primary roadmap; skip ahead only when the user explicitly asks for a quick experiment.
 - Mark a todo item `[x]` only after running a check that proves its exact numeric target is met.
 - Append every backtest run (trial ID, timestamp, data split, parameter set, and core metrics) to a persistent experiment log so every trial stays auditable.
 
@@ -38,7 +38,7 @@ Load these project files on demand rather than restating them here:
 
 Apply these invariants unless the user gives an explicit written override:
 - **Safe default mode**: default execution mode to `DRY_RUN` (or `TESTNET` during explicit testing); enable `MAINNET` only via explicit config plus user confirmation.
-- **Margin & leverage caps**: enforce Isolated Margin (`marginMode = 1`) and hard leverage ceilings (`<= 3x` Long, `<= 5x` Short) in code, verified by API read-back before opening positions.
+- **Margin & leverage caps**: enforce Isolated Margin (`marginMode = 1`) and leverage ceilings (`5x` default for Long and Short; dynamic `L_optimal` hard-capped at `<= 8x`) in code, verified by API read-back before opening positions.
 - **Exit protection**: set `reduceOnly = True` on all Stop-Loss and Take-Profit orders; execute Stop-Loss and kill-switch checks immediately (`0` hysteresis).
 - **Honest simulation**: every backtest enforces `T+1` execution (`0` look-ahead), conservative intra-bar ordering (SL before TP when ambiguous), hourly funding payments, and realistic slippage.
 - **Holdout integrity**: keep the final `20%` Holdout split isolated from parameter selection; per explicit written user override (2026-12-21), allow up to `3` post-revision Holdout checks (`M1–M3`, `max_total_looks = 4` including baseline `trial-014`) strictly as pass/fail gates for frozen candidates that already pass Research targets (`P1–P5`).
