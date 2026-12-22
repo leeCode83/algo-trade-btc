@@ -262,7 +262,9 @@ class LighterStreamClient:
 
     async def run(self, connection_factory: Callable[[], Any] | None = None) -> None:
         """Run the reconnect loop until :meth:`stop` is awaited."""
-        factory = connection_factory or websockets.connect
+        # Default dials self.ws_url; websockets.connect(url) is awaitable and an
+        # async context manager. (Caught live: passing the bare class ignored the URL.)
+        factory = connection_factory or (lambda: websockets.connect(self.ws_url))
         while not self._stop_event.is_set():
             try:
                 conn = await factory()
