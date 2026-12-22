@@ -175,18 +175,54 @@ uv run pytest
 uv run ruff check
 ```
 
-### Paper Trading (DRY_RUN, todo 7.6)
+### Running the Bot (todo 7.6)
 
-The engine can be started and stopped at will; every state change is persisted to
-SQLite (`data/live/state.db`), so restarting a killed session resumes cleanly.
+The execution mode comes from `EXECUTION_MODE` in `.env`:
+
+| Mode | Behavior | Status |
+| :--- | :--- | :--- |
+| `DRY_RUN` (default) | **Paper trade**: live Testnet market data over WebSocket, orders simulated locally against a virtual balance | **Available now** — no private keys used, nothing is sent to the exchange |
+| `TESTNET` | Real orders on Testnet through the bounded Post-Only chaser and reduceOnly SL/TP | Implemented (`live/testnet_broker.py`, offline-tested) but its SignerClient wiring is not enabled yet |
+| `MAINNET` | Real money on Mainnet | **Refused at startup** — requires the Kelompok 6 Holdout gate and the Kelompok 8 micro-capital rollout |
+
+#### 1. Paper trade (`DRY_RUN`)
+
+Prerequisites:
+
+- `.env` with `EXECUTION_MODE=DRY_RUN` (the default) and `LIGHTER_BASE_URL` pointing at Testnet.
+- The historical seed candles under `data/processed/` (`btcusdt_perp_1h.parquet`,
+  `btcusdt_perp_4h.parquet`, `btcusdt_perp_funding_1h.parquet`) from the Kelompok 2 pipeline.
+- Optional: `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` in `.env` for entry/exit/guardrail alerts.
+
+Start and stop the session whenever you like — every state change is persisted to
+SQLite, so restarting resumes exactly where the previous session stopped:
 
 ```bash
-# .env: EXECUTION_MODE=DRY_RUN (default) — live Testnet market data via WebSocket,
-# orders simulated locally, no private keys used and nothing is sent to the exchange.
-uv run python -m algo_trade_btc.live.runner
+uv run python -m algo_trade_btc.live.runner   # start; press Ctrl+C (or kill) to stop
 ```
 
-`EXECUTION_MODE=TESTNET` (real Testnet orders through the bounded Post-Only chaser
-and reduceOnly SL/TP) is implemented but its SignerClient wiring is not enabled
-yet, and `MAINNET` is refused outright. Paper-trade results are engineering
-validation only — the current strategy has **not** passed the Holdout gate.
+What you will see and where things live:
+
+- Startup prints the market spec, seed/backfill bar counts, and the current market regime.
+- Virtual equity starts at `live.paper_initial_equity_usdc` (100 USDC in `config/default.yaml`).
+- Session state: `data/live/state.db` (positions, orders, trades, regime/hysteresis, equity).
+- Session summary: appended to `experiments/log.jsonl` with `holdout_access_count: 0`
+  (paper sessions never touch the Holdout split).
+
+#### 2. Real trading (Testnet / Mainnet)
+
+Not runnable yet. Two gates must clear first:
+
+1. **Engineering**: enable the `TESTNET` SignerClient wiring in `live/runner.py`
+   (the broker, chaser bounds, and protection orders already exist and pass
+   offline tests). Until then, setting `EXECUTION_MODE=TESTNET` fails at startup
+   with an explicit message.
+2. **Research**: the Holdout gate (todo 6.7) has failed `4/4` approved looks, so no
+   frozen candidate is cleared for real money. Kelompok 8 (`MAINNET`, 60-day
+   micro-capital rollout with `1R = 0.5%`, leverage caps, and the circuit breaker)
+   stays blocked until a candidate passes.
+
+Once both gates clear, real trading uses the same command with
+`EXECUTION_MODE=TESTNET` (30+ day Testnet validation first), then
+`EXECUTION_MODE=MAINNET` under the Kelompok 8 caps. Paper-trade results are
+engineering validation only — they are **not** evidence of profitability.
