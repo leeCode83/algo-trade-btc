@@ -131,6 +131,7 @@ def main() -> None:
             tp_r_multiple=v.config.tp_r_multiple,
             max_hold_bars_1h=v.config.max_hold_bars_1h,
             breakeven_trigger_r=v.config.breakeven_trigger_r,
+            breakeven_offset_r=v.config.breakeven_offset_r,
             partial_tp_enabled=v.config.partial_tp_enabled,
             partial_tp_r=v.config.partial_tp_r,
             partial_tp_fraction=v.config.partial_tp_fraction,
@@ -139,8 +140,14 @@ def main() -> None:
             rsi_min=v.config.rsi_min,
             rsi_max=v.config.rsi_max,
             loss_cooldown_bars=v.config.loss_cooldown_bars,
+            unblock_funding_when_disabled=v.config.unblock_funding_when_disabled,
+            pullback_1h_enabled=v.config.pullback_1h_enabled,
+            ema200_slope_bars_4h=v.config.ema200_slope_bars_4h,
+            ema21_pullback_low_mult=v.config.ema21_pullback_low_mult,
+            ema21_pullback_high_mult=v.config.ema21_pullback_high_mult,
             breakout_4h=v.config.breakout_4h,
             mean_rev_1h=v.config.mean_rev_1h,
+            funding_squeeze_1h=v.config.funding_squeeze_1h,
         )
         wf = evaluate_mtf_walk_forward(
             trades, split_cfg, risk_per_trade_pct=cost_model.risk_per_trade_pct
