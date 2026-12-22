@@ -296,7 +296,8 @@ async def run_session() -> int:
                 # Periodic observability line for the 7.1/7.6 live numeric targets.
                 print(
                     f"[stats] ws={client.stats} rest_acquires={rate_limiter.calls_made} "
-                    f"rest_window={len(rate_limiter._events)}"
+                    f"rest_window={len(rate_limiter._events)}",
+                    flush=True,
                 )
                 continue
             if isinstance(event, CandleClosed):

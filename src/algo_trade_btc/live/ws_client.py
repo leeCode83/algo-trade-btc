@@ -219,6 +219,7 @@ class LighterStreamClient:
             "messages": 0,
             "unhandled": 0,
             "client_pings": 0,
+            "server_pongs": 0,
         }
 
     def subscription_messages(self) -> list[dict[str, Any]]:
@@ -234,6 +235,10 @@ class LighterStreamClient:
             return self.subscription_messages(), [Connected()]
         if mtype == "ping":
             return [{"type": "pong"}], []
+        if mtype == "pong":
+            # Server ack of our keepalive ping; count it for the 7.1 evidence trail.
+            self.stats["server_pongs"] += 1
+            return [], []
         if mtype == "shutdown":
             return [], [ServerShutdown(close_in_ms=int(msg.get("close_in_ms", 0)))]
         if mtype in ("subscribed/candle", "update/candle"):
