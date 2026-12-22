@@ -53,6 +53,29 @@ backtest:
   risk_per_trade_pct: 0.03         # 3.0% initial 1R against capital (todo-optimasi 1.1)
   initial_capital: 100.0
 
+live:                              # todo Kelompok 7; ceilings enforced in live/config.py
+  ws_ping_interval_s: 60           # client keepalive; server drops idle conns at 120s (7.1)
+  ws_reconnect_delay_s: 5          # auto-reconnect within 5s of a disconnect (7.1)
+  rest_max_requests_per_min: 45    # <= 45 vs Standard 60 req/min limit (7.1)
+  paper_initial_equity_usdc: 100.0 # DRY_RUN virtual balance (7.6 paper)
+  state_db_path: data/live/state.db
+  otoco_attach_timeout_s: 3        # SL+TP active on server <= 3s after fill (7.3)
+  chaser:                          # bounded Post-Only entry (7.2)
+    max_slippage_pct: 0.0005       # <= 0.05% from the signal price
+    max_replace_count: 5
+    replace_delay_s: 5             # >= 5s between replacements
+    timeout_minutes: 30            # 2 x 15m candles, then cancel clean
+  guardrails:                      # 5 position guardrails (7.4)
+    liq_warn_pct: 0.10
+    liq_reduce_pct: 0.05
+    liq_close_pct: 0.02
+    no_tpsl_scan_s: 60
+    no_tpsl_max_s: 300
+    margin_block_pct: 0.80
+    funding_bleed_r: 0.33
+    stale_order_distance_pct: 0.03
+    stale_order_max_age_hours: 12
+
 mtf_strategy:
   sl_atr_mult: 2.5
   sl_timeframe: "4h"               # Lapis 2B: scale SL using closed 4H ATR(14)
