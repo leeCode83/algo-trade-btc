@@ -90,7 +90,7 @@ class FillRecord:
     ts_ms: int
 
     def __post_init__(self) -> None:
-        kinds = ("entry", "stop_loss", "take_profit", "time_stop")
+        kinds = ("entry", "stop_loss", "take_profit", "time_stop", "manual")
         if self.kind not in kinds:
             raise ValueError(f"kind must be one of {kinds}, got {self.kind!r}")
         if self.price <= 0 or self.size_base <= 0 or self.ts_ms < 0:

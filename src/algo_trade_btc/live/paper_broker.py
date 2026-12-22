@@ -98,6 +98,12 @@ class PaperBroker:
         """Open paper position, or None when flat (stop updates replace the object)."""
         return self._position
 
+    @property
+    def pending_entry_order_index(self) -> int | None:
+        """Index of the queued entry intent, or None when nothing is pending."""
+        pending = self._pending_entry
+        return None if pending is None else pending.order_index
+
     def submit_entry(self, intent: OrderIntent) -> int:
         """Queue one risk-approved entry intent; returns its allocated order index."""
         if self._pending_entry is not None:
@@ -125,6 +131,51 @@ class PaperBroker:
         drained = self._fills
         self._fills = []
         return drained
+
+    def reduce_position(
+        self, fraction: float, *, mark_price: float, ts_ms: int | None = None
+    ) -> FillRecord:
+        """Trim the open position by ``fraction`` (0, 1) at the mark price (guardrails)."""
+        position = self._position
+        if position is None:
+            raise RuntimeError("cannot reduce when no position is open")
+        if not math.isfinite(fraction) or not 0.0 < fraction < 1.0:
+            raise ValueError(f"fraction must be in (0, 1), got {fraction!r}")
+        trimmed_size = position.size_base * fraction
+        remaining = position.size_base - trimmed_size
+        pnl = self._exit_pnl(position, mark_price) * fraction
+        self._equity_usdc += pnl
+        fill = FillRecord(
+            order_index=position.entry_order_index,
+            kind="manual",
+            price=mark_price,
+            size_base=trimmed_size,
+            ts_ms=ts_ms if ts_ms is not None else self._now_fn(),
+        )
+        # OpenPosition is frozen: publish the trimmed position as a replaced snapshot.
+        self._position = replace(position, size_base=remaining)
+        self._fills.append(fill)
+        return fill
+
+    def close_position_at_market(
+        self, *, mark_price: float, ts_ms: int | None = None
+    ) -> FillRecord:
+        """Exit the whole open position at the mark price (guardrail close / manual)."""
+        position = self._position
+        if position is None:
+            raise RuntimeError("cannot close when no position is open")
+        pnl = self._exit_pnl(position, mark_price)
+        self._equity_usdc += pnl
+        fill = FillRecord(
+            order_index=position.entry_order_index,
+            kind="manual",
+            price=mark_price,
+            size_base=position.size_base,
+            ts_ms=ts_ms if ts_ms is not None else self._now_fn(),
+        )
+        self._position = None
+        self._fills.append(fill)
+        return fill
 
     def on_market_tick(self, mark_price: float, ts_ms: int | None = None) -> None:
         """Advance the simulation by one live mark-price tick."""

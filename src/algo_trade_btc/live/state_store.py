@@ -73,6 +73,11 @@ CREATE TABLE IF NOT EXISTS orders (
     created_at_ms INTEGER,
     updated_at_ms INTEGER
 );
+
+CREATE TABLE IF NOT EXISTS kv (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 
@@ -350,3 +355,21 @@ class StateStore:
             """
         ).fetchall()
         return [dict(row) for row in rows]
+
+    # -- key/value snapshots -------------------------------------------------
+
+    def set_kv(self, key: str, value: str) -> None:
+        """Store one JSON-serialized snapshot under a stable key."""
+        if not key:
+            raise ValueError("kv key must be a non-empty string")
+        self._conn.execute(
+            "INSERT INTO kv (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+        self._conn.commit()
+
+    def get_kv(self, key: str) -> str | None:
+        """Return the stored snapshot for ``key``, or None when absent."""
+        row = self._conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+        return None if row is None else str(row["value"])
