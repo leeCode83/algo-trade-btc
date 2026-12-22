@@ -57,10 +57,10 @@ mtf_strategy:
   sl_atr_mult: 2.5
   sl_timeframe: "4h"               # Lapis 2B: scale SL using closed 4H ATR(14)
   sl_atr_4h_mult: 1.5              # stays inside 1.5x-2.5x ATR rule (todo 5.4)
-  tp_r_multiple: 1.25
-  max_hold_bars_1h: 64
-  breakeven_trigger_r: 0.75
-  breakeven_offset_r: 0.15         # shift BE SL to +0.15R so exit slippage + funding stays net positive
+  tp_r_multiple: 1.5
+  max_hold_bars_1h: 32
+  breakeven_trigger_r: 1.0
+  breakeven_offset_r: 0.0          # frozen trial-023 max-profit candidate
   partial_tp_enabled: false
   partial_tp_r: 1.0
   partial_tp_fraction: 0.5
@@ -74,9 +74,9 @@ mtf_strategy:
     allow_short: false             # R2-C: disable Breakout-SHORT (keep Pullback-SHORT)
     lookback_bars_4h: 20
     sl_atr_4h_mult: 2.0
-    tp_r_multiple: 1.25
-    max_hold_bars_1h: 96
-    breakeven_trigger_r: 0.75
+    tp_r_multiple: 1.5
+    max_hold_bars_1h: 48
+    breakeven_trigger_r: 1.0
   mean_rev_1h:
     enabled: false                 # discarded after trial-021 hurt PF & 2023
     rsi_oversold: 30.0
