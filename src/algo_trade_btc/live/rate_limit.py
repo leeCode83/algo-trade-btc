@@ -28,6 +28,7 @@ class SlidingWindowRateLimiter:
         self.window_seconds = window_seconds
         self._now = now_fn or time.monotonic
         self._events: deque[float] = deque()
+        self.calls_made = 0
 
     def try_acquire(self) -> bool:
         """Record one call if the window still has budget; return whether it was admitted."""
@@ -37,6 +38,7 @@ class SlidingWindowRateLimiter:
         if len(self._events) >= self.max_requests:
             return False
         self._events.append(now)
+        self.calls_made += 1
         return True
 
     def seconds_until_slot(self) -> float:

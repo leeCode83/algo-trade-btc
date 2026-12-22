@@ -53,3 +53,19 @@ def test_invalid_construction_rejected():
         SlidingWindowRateLimiter(max_requests=0, window_seconds=60.0)
     with pytest.raises(ValueError, match="window_seconds"):
         SlidingWindowRateLimiter(max_requests=5, window_seconds=0.0)
+
+
+def test_calls_made_counts_total_acquisitions():
+    clock = {"t": 0.0}
+    limiter = SlidingWindowRateLimiter(
+        max_requests=2, window_seconds=60.0, now_fn=lambda: clock["t"]
+    )
+
+    assert limiter.try_acquire() is True
+    assert limiter.try_acquire() is True
+    assert limiter.try_acquire() is False  # rejected calls are not counted
+    assert limiter.calls_made == 2
+
+    clock["t"] = 60.0
+    limiter.try_acquire()
+    assert limiter.calls_made == 3

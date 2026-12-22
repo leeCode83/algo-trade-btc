@@ -273,7 +273,15 @@ async def run_session() -> int:
     print("session running; press Ctrl+C to stop")
     try:
         while True:
-            event = await queue.get()
+            try:
+                event = await asyncio.wait_for(queue.get(), timeout=60.0)
+            except TimeoutError:
+                # Periodic observability line for the 7.1/7.6 live numeric targets.
+                print(
+                    f"[stats] ws={client.stats} rest_acquires={rate_limiter.calls_made} "
+                    f"rest_window={len(rate_limiter._events)}"
+                )
+                continue
             if isinstance(event, CandleClosed):
                 candle_ms = int(event.candle.timestamp.timestamp() * 1000)
                 if event.candle.resolution == "1h":
