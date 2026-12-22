@@ -303,7 +303,7 @@ async def run_session() -> int:
             if now_s - last_stats_s >= stats_interval_s:
                 print(
                     f"[stats] ws={client.stats} rest_acquires={rate_limiter.calls_made} "
-                    f"rest_window={len(rate_limiter._events)}",
+                    f"rest_window={rate_limiter.window_count()}",
                     flush=True,
                 )
                 last_stats_s = now_s

@@ -46,3 +46,10 @@ class SlidingWindowRateLimiter:
         if len(self._events) < self.max_requests:
             return 0.0
         return max(0.0, self.window_seconds - (self._now() - self._events[0]))
+
+    def window_count(self) -> int:
+        """Calls currently inside the window (prunes expired entries first)."""
+        now = self._now()
+        while self._events and now - self._events[0] >= self.window_seconds:
+            self._events.popleft()
+        return len(self._events)

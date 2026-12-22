@@ -55,6 +55,17 @@ def test_invalid_construction_rejected():
         SlidingWindowRateLimiter(max_requests=5, window_seconds=0.0)
 
 
+def test_window_count_prunes_expired_entries():
+    clock = {"t": 0.0}
+    limiter = SlidingWindowRateLimiter(
+        max_requests=3, window_seconds=60.0, now_fn=lambda: clock["t"]
+    )
+
+    limiter.try_acquire()
+    clock["t"] = 120.0  # first call is long expired
+    assert limiter.window_count() == 0
+
+
 def test_calls_made_counts_total_acquisitions():
     clock = {"t": 0.0}
     limiter = SlidingWindowRateLimiter(
