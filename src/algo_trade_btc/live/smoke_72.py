@@ -69,8 +69,15 @@ class RecordingSigner:
         )
         return await self._signer.create_market_order(**kwargs)
 
-    def create_auth_token_with_expiry(self, **kwargs: Any) -> str:
+    def create_auth_token_with_expiry(self, **kwargs: Any) -> Any:
         return self._signer.create_auth_token_with_expiry(**kwargs)
+
+
+def _auth_token(signer: Any) -> str:
+    """Normalized auth string (the SDK returns a ``(token, ..., err)`` tuple)."""
+    from algo_trade_btc.live.order_tracker import normalize_auth_token
+
+    return normalize_auth_token(signer.create_auth_token_with_expiry())
 
 
 def ramping_mid(values: list[float]) -> tuple[Callable[[], Awaitable[float]], dict[str, int]]:
@@ -379,7 +386,7 @@ async def run_scenario(name: str) -> int:
         order_api = lighter.OrderApi(api_client)
         account_api = lighter.AccountApi(api_client)
         recording = RecordingSigner(build_testnet_signer(settings))
-        token = recording.create_auth_token_with_expiry()
+        token = _auth_token(recording)
 
         mid = await _anchor_mid(order_api, spec.market_id)
         size, actives = await _read_snapshot(account_api, order_api, token, settings, spec)
@@ -444,7 +451,7 @@ async def run_scenario(name: str) -> int:
             await flatten_if_position(recording, spec, position_size, entry * 0.95)
             await asyncio.sleep(2.0)
         await _cancel_market_actives(
-            recording, order_api, recording.create_auth_token_with_expiry(), settings, spec
+            recording, order_api, _auth_token(recording), settings, spec
         )
         final_size, final_actives = await _read_snapshot(
             account_api, order_api, token, settings, spec
@@ -454,7 +461,7 @@ async def run_scenario(name: str) -> int:
         exchange_orders: list[dict[str, Any]] = []
         if client_ids:
             orders_resp = await order_api.account_orders(
-                authorization=recording.create_auth_token_with_expiry(),
+                authorization=_auth_token(recording),
                 client_order_indexes=",".join(str(i) for i in client_ids[:20]),
                 account_index=settings.account_index,
             )
@@ -555,7 +562,7 @@ async def sweep() -> int:
         order_api = lighter.OrderApi(api_client)
         account_api = lighter.AccountApi(api_client)
         recording = RecordingSigner(build_testnet_signer(settings))
-        token = recording.create_auth_token_with_expiry()
+        token = _auth_token(recording)
 
         mid = await _anchor_mid(order_api, spec.market_id)
         position_size, actives = await _read_snapshot(

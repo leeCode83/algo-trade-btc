@@ -135,3 +135,40 @@ def test_every_rest_call_consumes_one_rate_limiter_slot():
 
     assert status == "filled"
     assert limiter.acquires == len(api.active_calls) + len(api.inactive_calls) == 2
+
+
+def test_auth_token_tuple_from_the_sdk_is_normalized():
+    api = FakeOrderApi(active=[_order()])
+
+    async def sleep_fn(seconds: float) -> None:
+        pass
+
+    tracker = AccountOrderTracker(
+        order_api=api,
+        auth_token_fn=lambda: ("tuple-auth-token", None),  # SDK tuple shape
+        account_index=42,
+        rate_limiter=CountingLimiter(),
+        sleep_fn=sleep_fn,
+    )
+
+    assert asyncio.run(tracker.status(9001)) == "open"
+    assert api.active_calls[0]["authorization"] == "tuple-auth-token"
+
+
+def test_auth_token_error_tuple_raises_instead_of_passing_none():
+    api = FakeOrderApi(active=[_order()])
+
+    async def sleep_fn(seconds: float) -> None:
+        pass
+
+    tracker = AccountOrderTracker(
+        order_api=api,
+        auth_token_fn=lambda: (None, None, None, "signer exploded"),
+        account_index=42,
+        rate_limiter=CountingLimiter(),
+        sleep_fn=sleep_fn,
+    )
+
+    with pytest.raises(RuntimeError, match="signer exploded"):
+        asyncio.run(tracker.status(9001))
+    assert api.active_calls == []
