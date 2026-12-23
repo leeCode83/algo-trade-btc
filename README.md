@@ -13,7 +13,7 @@ The project is built with a strict **safety-first** and **anti-overfitting** pip
 | **Groups 1–5** | Repo setup, Lighter Testnet margin/spec checks, historical data pipeline, honest `T+1` backtester, risk & compounding engine, deterministic 4H regime router, and strategy modules | Complete |
 | **Group 6 (6.1–6.6)** | Research validation (`80%` data): Walk-Forward, Monte Carlo (`dd95`), parameter sensitivity, `2x` slippage stress test, and experiment logging | Completed for earlier Long-only candidates; the current LONG+SHORT configuration fails Monte Carlo (6.3) and has no 6.4–6.5 run |
 | **Group 6.7** | Blind **Holdout** (`20%` final data) pass/fail check | **Failed** (`4/4` looks used, `0` passed) |
-| **Group 7 (7.1–7.5)** | Live execution engine: WebSocket client, bounded Post-Only chaser, protected exits, 5 guardrails, SQLite crash recovery, DRY_RUN paper trading | **Implemented** (`live/` package, offline-tested); the live numeric targets (observed REST rate limit, reconnects, uptime, 30-day Testnet run) stay open until a session is run with user approval |
+| **Group 7 (7.1–7.6)** | Live execution engine: WebSocket client, bounded Post-Only chaser (`7.2` proven live on Testnet: `0` market orders, slippage cap respected, `5`-replace budget, `>= 5 s` pacing, exact 30-min deadline cancel — `trial-042`–`trial-044`), protected exits, 5 guardrails, SQLite crash recovery, DRY_RUN paper trading | `7.1`/`7.2`/`7.4` done; `7.3`/`7.5`/`7.6` wait on the engine testnet fill path (positions/fills/equity/recovery), then user-run sessions |
 | **Groups 8** | 60-day micro-capital Mainnet rollout | Out of scope (blocked by 6.7) |
 
 ---
