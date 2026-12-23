@@ -263,6 +263,29 @@ def test_immediate_fill_returns_order_index_without_replaces():
     assert limiter.acquires == signer_call_count(fake) == 1
 
 
+def test_client_order_indexes_seed_from_wall_clock_and_survive_restart():
+    async def filled(order_index):
+        return "filled"
+
+    recorder_a = Recorder()
+    recorder_a.now_ms = 1_000_000
+    broker_a, fake_a, _, _ = make_broker(status_fn=filled, recorder=recorder_a)
+    asyncio.run(broker_a.submit_entry_chase(make_intent("LONG")))
+    id_a1 = fake_a.create_calls[0]["client_order_index"]
+    asyncio.run(broker_a.submit_entry_chase(make_intent("LONG")))
+    id_a2 = fake_a.create_calls[1]["client_order_index"]
+
+    # Restarted process (session B) starts at a later wall clock.
+    recorder_b = Recorder()
+    recorder_b.now_ms = 2_000_000
+    broker_b, fake_b, _, _ = make_broker(status_fn=filled, recorder=recorder_b)
+    asyncio.run(broker_b.submit_entry_chase(make_intent("LONG")))
+    id_b = fake_b.create_calls[0]["client_order_index"]
+
+    assert id_a2 > id_a1 >= 1_000_000  # monotonic within a session, seeded from clock
+    assert id_b > id_a1  # a restart must never collide with the previous session's ids
+
+
 def test_placed_order_id_comes_from_injected_resolver_not_the_send_response():
     async def filled(order_index):
         return "filled"

@@ -142,7 +142,7 @@ class TestnetBroker:
         self._resolve_order_index_fn = (
             resolve_order_index_fn or _unwired_resolve_order_index
         )
-        self._client_order_index = 0
+        self._client_order_index = max(1, self._now_fn())
         # Counters for tests and engine observability (todo 7.2-7.3).
         self.stats: dict[str, int] = {
             "orders_placed": 0,
@@ -154,8 +154,9 @@ class TestnetBroker:
     # ------------------------------------------------------------------ plumbing
 
     def _next_client_order_index(self) -> int:
-        """Monotonic per-broker counter; Lighter signs it and reuses it as order index."""
-        self._client_order_index += 1
+        # Monotonic ids seeded from the wall clock so a restarted process never
+        # reuses ids from an older session (the tracker resolves orders by client id).
+        self._client_order_index = max(self._client_order_index + 1, self._now_fn())
         return self._client_order_index
 
     async def _call_with_rate_limit(self, send: Callable[[], Awaitable[Any]]) -> Any:
