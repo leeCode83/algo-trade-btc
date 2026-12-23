@@ -176,12 +176,14 @@ def build_testnet_broker(
     mid_price_fn: Callable[[], Awaitable[float]],
     now_fn: Callable[[], int] | None = None,
     sleep_fn: Callable[[float], Awaitable[None]] | None = None,
+    signer: Any | None = None,
 ) -> TestnetBroker:
     """Assemble the Testnet broker: signer + exchange order tracker + chaser (7.2).
 
     The caller owns the ``order_api``/ApiClient lifetime; the tracker only borrows it.
+    ``signer`` is injectable so offline tests never construct the real SDK client.
     """
-    signer = build_testnet_signer(settings)
+    signer = signer if signer is not None else build_testnet_signer(settings)
     tracker = AccountOrderTracker(
         order_api=order_api,
         auth_token_fn=signer.create_auth_token_with_expiry,

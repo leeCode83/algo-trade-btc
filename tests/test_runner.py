@@ -26,8 +26,10 @@ class FakeSignerClient:
 
     def __init__(self, **kwargs):
         self.kwargs = kwargs
+        self.create_calls: list[dict] = []
 
     async def create_order(self, **kwargs):
+        self.create_calls.append(dict(kwargs))
         return SimpleNamespace(), SimpleNamespace(code=200, tx_hash="0x1"), None
 
     async def cancel_order(self, **kwargs):
@@ -35,6 +37,13 @@ class FakeSignerClient:
 
     def create_auth_token_with_expiry(self, **kwargs):
         return "auth-token"
+
+
+class BoomSignerClient:
+    """Construction must never happen when a signer is injected."""
+
+    def __init__(self, **kwargs):
+        raise AssertionError("SignerClient must not be built when signer is injected")
 
 
 class FlipFlopOrderApi:
@@ -133,6 +142,54 @@ def test_build_testnet_broker_chase_fills_with_exchange_order_id(monkeypatch):
     order_index = asyncio.run(broker.submit_entry_chase(intent))
 
     assert order_index == 9001  # resolved from the exchange, not the send response
+
+
+def test_build_testnet_broker_uses_injected_signer_without_building_one(monkeypatch):
+    monkeypatch.setattr(
+        signer_module, "lighter", SimpleNamespace(SignerClient=BoomSignerClient)
+    )
+
+    async def mid_price_fn():
+        return 100_000.0
+
+    async def instant_sleep(seconds: float) -> None:
+        pass
+
+    signer = FakeSignerClient()
+    broker = build_testnet_broker(
+        settings=MarginSettings(
+            base_url="https://testnet.zklighter.elliot.ai",
+            account_index=42,
+            api_key_index=3,
+            api_private_key="secret",
+            symbol="BTC",
+            margin_mode=1,
+            leverage=5,
+        ),
+        market_spec=_spec(),
+        live_config=LiveConfig(),
+        rate_limiter=SlidingWindowRateLimiter(max_requests=45, window_seconds=60.0),
+        order_api=FlipFlopOrderApi(),
+        mid_price_fn=mid_price_fn,
+        now_fn=lambda: 1_000_000,
+        sleep_fn=instant_sleep,
+        signer=signer,
+    )
+
+    intent = OrderIntent(
+        side="LONG",
+        entry_price=100_000.0,
+        stop_loss=99_000.0,
+        take_profit=101_000.0,
+        breakeven_trigger_price=100_000.0,
+        r_distance=1_000.0,
+        max_hold_minutes=30,
+        size_base=0.002,
+        leverage=3,
+        created_at_ms=1_000_000,
+    )
+    assert asyncio.run(broker.submit_entry_chase(intent)) == 9001
+    assert len(signer.create_calls) == 1  # the chase signed through the injected signer
 
 
 def test_resolve_execution_mode_maps_safely():
