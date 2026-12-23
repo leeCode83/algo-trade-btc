@@ -109,6 +109,10 @@ def smallest_order_size(spec: MarketSpec, price: float) -> float:
     """
     need_base = max(spec.min_base_amount, spec.min_quote_amount / Decimal(str(price)))
     lots = (need_base / spec.amount_step).to_integral_value(rounding=ROUND_CEILING)
+    # ponytail: +1 lot absorbs the broker's float round-trip drift (notional is
+    # re-derived as float product then floored via Decimal ROUND_DOWN, which can
+    # shave one micro-lot; caught live at 47405.2 USDC). Revisit if notional grows.
+    lots += 1
     return float(lots * spec.amount_step)
 
 

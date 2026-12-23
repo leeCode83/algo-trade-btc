@@ -125,22 +125,23 @@ async def _gather(fn, count):
 def test_smallest_order_size_meets_min_quote_at_low_prices():
     spec = make_spec()
 
-    # min_quote/price (0.002) beats min_base (0.001) and lands on the lot step.
-    assert smallest_order_size(spec, 5_000.0) == 0.002
+    # min_quote/price (0.002) needs 2 lots; +1 headroom lot -> 3.
+    assert smallest_order_size(spec, 5_000.0) == 0.003
 
 
 def test_smallest_order_size_rounds_up_to_the_lot_step():
     spec = make_spec()
 
-    # 10 / 3333 = 0.0030003 base needed; the lot step is 0.001 -> 0.004.
-    assert smallest_order_size(spec, 3_333.0) == 0.004
+    # 10 / 3333 = 0.0030003 base needs 4 lots; +1 headroom lot -> 0.005.
+    assert smallest_order_size(spec, 3_333.0) == 0.005
 
 
 def test_smallest_order_size_uses_min_base_when_it_is_larger():
     spec = make_spec()
 
-    # At high prices the quote minimum shrinks below min_base_amount.
-    assert smallest_order_size(spec, 100_000.0) == 0.001
+    # At high prices the quote minimum shrinks below min_base_amount
+    # (1 lot); +1 headroom lot -> 0.002.
+    assert smallest_order_size(spec, 100_000.0) == 0.002
 
 
 # --------------------------------------------------------------- check_replace
@@ -309,3 +310,27 @@ def test_flatten_is_skipped_when_the_account_is_already_flat():
     assert sent is False
     assert inner.market_kwargs == []
     assert recorder.calls == []
+
+
+def test_smallest_order_size_survives_the_broker_notional_round_trip():
+    from algo_trade_btc.execution.scaling import validate_min_order_constraints
+
+    spec = MarketSpec(
+        symbol="BTC-PERP",
+        market_id=4096,
+        price_decimals=1,
+        size_decimals=5,
+        price_step=Decimal("0.1"),
+        amount_step=Decimal("0.00001"),
+        min_base_amount=Decimal("0.0001"),
+        min_quote_amount=Decimal("10"),
+        market_type="perp",
+        status="active",
+    )
+    price = 47_405.2  # live Testnet anchor from the first replace attempt
+
+    size = smallest_order_size(spec, price)
+
+    # The broker re-derives notional via float product then Decimal division with
+    # ROUND_DOWN; the chosen lot count must survive that exact round trip.
+    validate_min_order_constraints(size * price, price, spec)
