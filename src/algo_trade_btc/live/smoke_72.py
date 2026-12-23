@@ -473,7 +473,9 @@ async def _run_scenario_inner(
     )
 
     # Safety net: close any accidental fill, cancel anything still open.
-    position_size, _ = await _read_snapshot(account_api, order_api, _auth_token(recording), settings, spec)
+    position_size, _ = await _read_snapshot(
+        account_api, order_api, _auth_token(recording), settings, spec
+    )
     if position_size > 0:
         print(f"[smoke72:{name}] entry FILLed ({position_size} BTC); flattening")
         await flatten_if_position(recording, spec, position_size, entry * 0.95)
