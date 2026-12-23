@@ -416,8 +416,29 @@ def test_timeout_cancels_cleanly_and_raises_chaser_timeout():
 
     assert broker.stats["replaces"] == 0
     assert fake.cancel_calls == [777]  # clean cancel of the resolved exchange order id
-    assert recorder.now_ms >= 0.05 * 60_000
+    assert recorder.now_ms == 3000  # cancel lands exactly on the deadline, not one poll late
     assert limiter.acquires == signer_call_count(fake) == 2
+
+
+def test_fill_at_the_deadline_poll_returns_the_fill_not_a_timeout():
+    async def filled_at_deadline(order_index):
+        return "filled"  # the final poll is exactly the deadline poll
+
+    async def resolve_fn(client_order_index):
+        return 777
+
+    broker, fake, limiter, recorder = make_broker(
+        status_fn=filled_at_deadline,
+        mid_fn=None,
+        resolve_fn=resolve_fn,
+        chaser_overrides={"timeout_minutes": 0.05},  # 3000 ms
+    )
+
+    order_index = asyncio.run(broker.submit_entry_chase(make_intent("LONG")))
+
+    assert order_index == 777  # a last-window fill must win over the timeout
+    assert recorder.now_ms == 3000  # ...and be observed exactly on time
+    assert fake.cancel_calls == []
 
 
 def test_submit_protection_sends_exactly_two_reduce_only_orders_long():

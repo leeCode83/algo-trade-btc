@@ -245,8 +245,10 @@ class TestnetBroker:
         replaces = 0
 
         while True:
-            # replace_delay_s >= 5s between checks (enforced by ChaserConfig).
-            await self._sleep_fn(self._chaser.replace_delay_s)
+            # replace_delay_s >= 5s between checks (enforced by ChaserConfig), clamped
+            # to the remaining budget so the deadline poll lands exactly on time.
+            remaining_s = (timeout_ms - (self._now_fn() - start_ms)) / 1000.0
+            await self._sleep_fn(min(self._chaser.replace_delay_s, max(0.0, remaining_s)))
             # Reconcile FIRST, never blind-replace: fresh status AND mid in one pass.
             try:
                 status = await self._order_status_fn(live_index)
@@ -266,12 +268,14 @@ class TestnetBroker:
             if mid <= 0:
                 raise RuntimeError(f"mid_price_fn returned a non-positive mid price: {mid}")
 
+            timed_out = self._now_fn() - start_ms >= timeout_ms
             drifted = (
                 mid > current_price * (1.0 + drift_tolerance)
                 if intent.side == "LONG"
                 else mid < current_price * (1.0 - drift_tolerance)
             )
-            if drifted:
+            # No replacement after the deadline: the next block cancels instead.
+            if drifted and not timed_out:
                 # Replace budget is consumed per drift-triggered replace decision;
                 # exceeding the ceiling cancels cleanly and fails loudly.
                 if replaces + 1 > self._chaser.max_replace_count:
@@ -313,7 +317,9 @@ class TestnetBroker:
                 replaces += 1
                 self.stats["replaces"] = replaces
 
-            if self._now_fn() - start_ms >= timeout_ms:
+            if timed_out:
+                # The deadline poll above already returned any last-window fill;
+                # nothing remains but a clean cancel of the still-open order.
                 await self.cancel_order(live_index)
                 raise ChaserTimeout(
                     f"entry chase exceeded timeout_minutes={self._chaser.timeout_minutes} "
