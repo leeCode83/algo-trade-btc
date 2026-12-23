@@ -389,8 +389,28 @@ async def run_scenario(name: str) -> int:
     async with lighter.ApiClient(configuration) as api_client:
         order_api = lighter.OrderApi(api_client)
         account_api = lighter.AccountApi(api_client)
-        recording = RecordingSigner(build_testnet_signer(settings))
-        token = _auth_token(recording)
+        signer = build_testnet_signer(settings)
+        try:
+            outcome_code = await _run_scenario_inner(
+                name, settings, spec, live_config, limiter, order_api, account_api, signer
+            )
+        finally:
+            await signer.close()
+        return outcome_code
+
+
+async def _run_scenario_inner(
+    name: str,
+    settings: Any,
+    spec: MarketSpec,
+    live_config: Any,
+    limiter: Any,
+    order_api: Any,
+    account_api: Any,
+    signer: Any,
+) -> int:
+    recording = RecordingSigner(signer)
+    token = _auth_token(recording)
 
         mid = await _anchor_mid(order_api, spec.market_id)
         size, actives = await _read_snapshot(account_api, order_api, token, settings, spec)
@@ -565,25 +585,29 @@ async def sweep() -> int:
     async with lighter.ApiClient(configuration) as api_client:
         order_api = lighter.OrderApi(api_client)
         account_api = lighter.AccountApi(api_client)
-        recording = RecordingSigner(build_testnet_signer(settings))
-        token = _auth_token(recording)
+        signer = build_testnet_signer(settings)
+        try:
+            recording = RecordingSigner(signer)
+            token = _auth_token(recording)
 
-        mid = await _anchor_mid(order_api, spec.market_id)
-        position_size, actives = await _read_snapshot(
-            account_api, order_api, token, settings, spec
-        )
-        cancelled = await _cancel_market_actives(recording, order_api, token, settings, spec)
-        if position_size != 0.0:
-            await flatten_if_position(recording, spec, position_size, mid * 0.9)
-            await asyncio.sleep(2.0)
-        final_size, final_actives = await _read_snapshot(
-            account_api, order_api, token, settings, spec
-        )
-        print(
-            f"[smoke72:sweep] cancelled={cancelled} flattened={position_size != 0.0} "
-            f"final: position={final_size} actives={len(final_actives)}"
-        )
-        return 0 if final_size == 0.0 and not final_actives else 4
+            mid = await _anchor_mid(order_api, spec.market_id)
+            position_size, actives = await _read_snapshot(
+                account_api, order_api, token, settings, spec
+            )
+            cancelled = await _cancel_market_actives(recording, order_api, token, settings, spec)
+            if position_size != 0.0:
+                await flatten_if_position(recording, spec, position_size, mid * 0.9)
+                await asyncio.sleep(2.0)
+            final_size, final_actives = await _read_snapshot(
+                account_api, order_api, token, settings, spec
+            )
+            print(
+                f"[smoke72:sweep] cancelled={cancelled} flattened={position_size != 0.0} "
+                f"final: position={final_size} actives={len(final_actives)}"
+            )
+            return 0 if final_size == 0.0 and not final_actives else 4
+        finally:
+            await signer.close()
 
 
 def main() -> None:
