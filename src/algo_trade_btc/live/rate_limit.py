@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 
 class SlidingWindowRateLimiter:
@@ -53,3 +53,15 @@ class SlidingWindowRateLimiter:
         while self._events and now - self._events[0] >= self.window_seconds:
             self._events.popleft()
         return len(self._events)
+
+
+async def wait_for_slot(
+    limiter: SlidingWindowRateLimiter,
+    sleep_fn: Callable[[float], Awaitable[None]],
+) -> bool:
+    """Sleep until the limiter admits a slot; return whether any sleeping happened."""
+    waited = False
+    while not limiter.try_acquire():
+        waited = True
+        await sleep_fn(limiter.seconds_until_slot())
+    return waited

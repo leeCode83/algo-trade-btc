@@ -14,7 +14,7 @@ from algo_trade_btc.execution.scaling import (
     validate_min_order_constraints,
 )
 from algo_trade_btc.live.config import LiveConfig
-from algo_trade_btc.live.rate_limit import SlidingWindowRateLimiter
+from algo_trade_btc.live.rate_limit import SlidingWindowRateLimiter, wait_for_slot
 from algo_trade_btc.live.types import OpenPosition, OrderIntent
 
 # Constants mirrored 1:1 from lighter.SignerClient (verified offline in
@@ -176,13 +176,7 @@ class TestnetBroker:
 
     async def _call_with_rate_limit(self, send: Callable[[], Awaitable[Any]]) -> Any:
         """Sleep until the limiter admits a slot, then issue exactly one signer call."""
-        waited = False
-        while True:
-            if self._rate_limiter.try_acquire():
-                break
-            waited = True
-            await self._sleep_fn(self._rate_limiter.seconds_until_slot())
-        if waited:
+        if await wait_for_slot(self._rate_limiter, self._sleep_fn):
             self.stats["waits"] += 1
         return await send()
 

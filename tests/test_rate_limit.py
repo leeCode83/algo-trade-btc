@@ -1,8 +1,46 @@
 """Offline unit tests for the sliding-window REST rate limiter (todo 7.1)."""
 
+import asyncio
+
 import pytest
 
-from algo_trade_btc.live.rate_limit import SlidingWindowRateLimiter
+from algo_trade_btc.live.rate_limit import SlidingWindowRateLimiter, wait_for_slot
+
+
+def test_wait_for_slot_sleeps_until_a_slot_frees_then_acquires():
+    clock = {"t": 0.0}
+    limiter = SlidingWindowRateLimiter(
+        max_requests=1, window_seconds=60.0, now_fn=lambda: clock["t"]
+    )
+    limiter.try_acquire()
+    sleeps: list[float] = []
+
+    async def sleep_fn(seconds: float) -> None:
+        sleeps.append(seconds)
+        clock["t"] += seconds
+
+    async def scenario():
+        waited = await wait_for_slot(limiter, sleep_fn)
+        return waited, limiter.calls_made
+
+    waited, calls_made = asyncio.run(scenario())
+
+    assert waited is True
+    assert sleeps == [pytest.approx(60.0)]
+    # The slot is consumed by wait_for_slot itself; callers just proceed.
+    assert calls_made == 2
+
+
+def test_wait_for_slot_returns_false_when_a_slot_is_free():
+    clock = {"t": 0.0}
+    limiter = SlidingWindowRateLimiter(
+        max_requests=2, window_seconds=60.0, now_fn=lambda: clock["t"]
+    )
+
+    async def no_sleep(seconds: float) -> None:
+        raise AssertionError("must not sleep when a slot is free")
+
+    assert asyncio.run(wait_for_slot(limiter, no_sleep)) is False
 
 
 def test_admits_up_to_budget_within_window():
