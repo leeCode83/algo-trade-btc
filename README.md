@@ -182,7 +182,7 @@ The execution mode comes from `EXECUTION_MODE` in `.env`:
 | Mode | Behavior | Status |
 | :--- | :--- | :--- |
 | `DRY_RUN` (default) | **Paper trade**: live Testnet market data over WebSocket, orders simulated locally against a virtual balance | **Available now** — no private keys used, nothing is sent to the exchange |
-| `TESTNET` | Real orders on Testnet through the bounded Post-Only chaser and reduceOnly SL/TP | Implemented (`live/testnet_broker.py`, offline-tested) but its SignerClient wiring is not enabled yet |
+| `TESTNET` | Real orders on Testnet through the bounded Post-Only chaser and reduceOnly SL/TP | Broker wiring complete (`live/signer.py`, `live/order_tracker.py`, `build_testnet_broker`); the engine's testnet fill path is not wired yet, so sessions still refuse at startup |
 | `MAINNET` | Real money on Mainnet | **Refused at startup** — requires the Kelompok 6 Holdout gate and the Kelompok 8 micro-capital rollout |
 
 #### 1. Paper trade (`DRY_RUN`)
@@ -213,10 +213,12 @@ What you will see and where things live:
 
 Not runnable yet. Two gates must clear first:
 
-1. **Engineering**: enable the `TESTNET` SignerClient wiring in `live/runner.py`
-   (the broker, chaser bounds, and protection orders already exist and pass
-   offline tests). Until then, setting `EXECUTION_MODE=TESTNET` fails at startup
-   with an explicit message.
+1. **Engineering**: wire the engine's testnet fill path (position/fill handling,
+   guardrail actions, equity read-back). The broker side is done: `build_testnet_broker`
+   in `live/runner.py` assembles the Testnet-only signer, the client-order-index
+   tracker, and the chaser, and passes offline integration tests. Until the engine
+   path lands, setting `EXECUTION_MODE=TESTNET` fails at startup with an explicit
+   message.
 2. **Research**: the Holdout gate (todo 6.7) has failed `4/4` approved looks, so no
    frozen candidate is cleared for real money. Kelompok 8 (`MAINNET`, 60-day
    micro-capital rollout with `1R = 0.5%`, leverage caps, and the circuit breaker)
