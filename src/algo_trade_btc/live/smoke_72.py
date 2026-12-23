@@ -348,16 +348,9 @@ def _intent_for(name: str, entry: float, size: float, now_ms: int) -> Any:
 
 async def run_scenario(name: str) -> int:
     """Run one live Testnet scenario; returns the process exit code."""
-    import asyncio
 
     import lighter
-    import pandas as pd
 
-    from algo_trade_btc.backtest.sample_check import (
-        DEFAULT_EXPERIMENT_LOG,
-        _next_trial_id,
-        append_experiment_log,
-    )
     from algo_trade_btc.execution.margin_guard import (
         enforce_isolated_leverage,
         load_margin_settings,
@@ -365,9 +358,7 @@ async def run_scenario(name: str) -> int:
     from algo_trade_btc.execution.market_specs import fetch_market_spec
     from algo_trade_btc.live.config import load_live_config
     from algo_trade_btc.live.rate_limit import SlidingWindowRateLimiter
-    from algo_trade_btc.live.runner import build_testnet_broker
     from algo_trade_btc.live.signer import build_testnet_signer
-    from algo_trade_btc.live.testnet_broker import ChaserExhausted, ChaserTimeout
 
     settings = load_margin_settings()
     spec = await fetch_market_spec(base_url=settings.base_url, symbol=settings.symbol)
@@ -412,161 +403,173 @@ async def _run_scenario_inner(
     recording = RecordingSigner(signer)
     token = _auth_token(recording)
 
-        mid = await _anchor_mid(order_api, spec.market_id)
-        size, actives = await _read_snapshot(account_api, order_api, token, settings, spec)
-        if size != 0.0 or actives:
-            print(
-                f"[smoke72:{name}] account not flat (position={size}, "
-                f"actives={len(actives)}); run 'sweep' first"
-            )
-            return 3
+    import asyncio
 
-        entry = round(mid * (0.995 if name == "replace" else 0.99), spec.price_decimals)
-        intent = _intent_for(
-            name, entry, smallest_order_size(spec, entry), int(time.time() * 1000)
-        )
+    import pandas as pd
+
+    from algo_trade_btc.backtest.sample_check import (
+        DEFAULT_EXPERIMENT_LOG,
+        _next_trial_id,
+        append_experiment_log,
+    )
+    from algo_trade_btc.live.runner import build_testnet_broker
+    from algo_trade_btc.live.testnet_broker import ChaserExhausted, ChaserTimeout
+
+    mid = await _anchor_mid(order_api, spec.market_id)
+    size, actives = await _read_snapshot(account_api, order_api, token, settings, spec)
+    if size != 0.0 or actives:
         print(
-            f"[smoke72:{name}] mid={mid} entry={entry} size={intent.size_base} "
-            "(min lot; parked 0.5-1% below the mid)"
+            f"[smoke72:{name}] account not flat (position={size}, "
+            f"actives={len(actives)}); run 'sweep' first"
         )
+        return 3
 
-        if name == "replace":
-            # Mid walks above the entry every poll: forces replace decisions until
-            # the budget exhausts. The cap binds, so later polls repeat the cap price.
-            step_pct = live_config.chaser.max_slippage_pct
-            values = [entry * (1 + step_pct * 1.2)] + [
-                entry * f for f in (1.002, 1.004, 1.006, 1.008, 1.010, 1.012, 1.014)
-            ]
-            mid_fn, _state = ramping_mid(values)
-        else:
-            mid_fn = frozen_mid(entry)  # no drift: only the 30-min wall clock ends it
+    entry = round(mid * (0.995 if name == "replace" else 0.99), spec.price_decimals)
+    intent = _intent_for(
+        name, entry, smallest_order_size(spec, entry), int(time.time() * 1000)
+    )
+    print(
+        f"[smoke72:{name}] mid={mid} entry={entry} size={intent.size_base} "
+        "(min lot; parked 0.5-1% below the mid)"
+    )
 
-        broker = build_testnet_broker(
-            settings=settings,
-            market_spec=spec,
-            live_config=live_config,
-            rate_limiter=limiter,
-            order_api=order_api,
-            mid_price_fn=mid_fn,
-            signer=recording,
+    if name == "replace":
+        # Mid walks above the entry every poll: forces replace decisions until
+        # the budget exhausts. The cap binds, so later polls repeat the cap price.
+        step_pct = live_config.chaser.max_slippage_pct
+        values = [entry * (1 + step_pct * 1.2)] + [
+            entry * f for f in (1.002, 1.004, 1.006, 1.008, 1.010, 1.012, 1.014)
+        ]
+        mid_fn, _state = ramping_mid(values)
+    else:
+        mid_fn = frozen_mid(entry)  # no drift: only the 30-min wall clock ends it
+
+    broker = build_testnet_broker(
+        settings=settings,
+        market_spec=spec,
+        live_config=live_config,
+        rate_limiter=limiter,
+        order_api=order_api,
+        mid_price_fn=mid_fn,
+        signer=recording,
+    )
+
+    print(
+        f"[smoke72:{name}] chase started (timeout_minutes="
+        f"{live_config.chaser.timeout_minutes})"
+    )
+    outcome = "filled"
+    filled_index: int | None = None
+    try:
+        filled_index = await broker.submit_entry_chase(intent)
+    except ChaserExhausted:
+        outcome = "exhausted"
+    except ChaserTimeout:
+        outcome = "timed_out"
+    print(
+        f"[smoke72:{name}] outcome={outcome} filled_index={filled_index} "
+        f"stats={broker.stats}"
+    )
+
+    # Safety net: close any accidental fill, cancel anything still open.
+    position_size, _ = await _read_snapshot(account_api, order_api, token, settings, spec)
+    if position_size > 0:
+        print(f"[smoke72:{name}] entry FILLed ({position_size} BTC); flattening")
+        await flatten_if_position(recording, spec, position_size, entry * 0.95)
+        await asyncio.sleep(2.0)
+    await _cancel_market_actives(
+        recording, order_api, _auth_token(recording), settings, spec
+    )
+    final_size, final_actives = await _read_snapshot(
+        account_api, order_api, token, settings, spec
+    )
+
+    client_ids = [c["client_order_index"] for c in _entry_creates(recording.calls)]
+    exchange_orders: list[dict[str, Any]] = []
+    if client_ids:
+        orders_resp = await order_api.account_orders(
+            authorization=_auth_token(recording),
+            client_order_indexes=",".join(str(i) for i in client_ids[:20]),
+            account_index=settings.account_index,
         )
-
-        print(
-            f"[smoke72:{name}] chase started (timeout_minutes="
-            f"{live_config.chaser.timeout_minutes})"
-        )
-        outcome = "filled"
-        filled_index: int | None = None
-        try:
-            filled_index = await broker.submit_entry_chase(intent)
-        except ChaserExhausted:
-            outcome = "exhausted"
-        except ChaserTimeout:
-            outcome = "timed_out"
-        print(
-            f"[smoke72:{name}] outcome={outcome} filled_index={filled_index} "
-            f"stats={broker.stats}"
-        )
-
-        # Safety net: close any accidental fill, cancel anything still open.
-        position_size, _ = await _read_snapshot(account_api, order_api, token, settings, spec)
-        if position_size > 0:
-            print(f"[smoke72:{name}] entry FILLed ({position_size} BTC); flattening")
-            await flatten_if_position(recording, spec, position_size, entry * 0.95)
-            await asyncio.sleep(2.0)
-        await _cancel_market_actives(
-            recording, order_api, _auth_token(recording), settings, spec
-        )
-        final_size, final_actives = await _read_snapshot(
-            account_api, order_api, token, settings, spec
-        )
-
-        client_ids = [c["client_order_index"] for c in _entry_creates(recording.calls)]
-        exchange_orders: list[dict[str, Any]] = []
-        if client_ids:
-            orders_resp = await order_api.account_orders(
-                authorization=_auth_token(recording),
-                client_order_indexes=",".join(str(i) for i in client_ids[:20]),
-                account_index=settings.account_index,
-            )
-            exchange_orders = [
-                {
-                    "order_index": int(o.order_index),
-                    "client_order_index": int(o.client_order_index),
-                    "type": str(o.type),
-                    "time_in_force": str(o.time_in_force),
-                    "status": str(o.status),
-                }
-                for o in (orders_resp.orders or [])
-            ]
-
-        if name == "replace":
-            checks = check_replace(
-                recording.calls,
-                spec=spec,
-                entry_price=entry,
-                slippage_pct=live_config.chaser.max_slippage_pct,
-                replaces=broker.stats["replaces"],
-                exhausted=outcome == "exhausted",
-            )
-        else:
-            checks = check_timeout(
-                recording.calls,
-                spec=spec,
-                timeout_ms=int(live_config.chaser.timeout_minutes * 60_000),
-                timed_out=outcome == "timed_out",
-            )
-
-        print(f"[smoke72:{name}] --- evidence ({len(recording.calls)} signer calls) ---")
-        all_passed = _print_checks(checks)
-        for order in exchange_orders:
-            print(f"[smoke72:{name}] exchange order: {order}")
-
-        passed = all_passed and final_size == 0.0 and not final_actives
-        if final_size != 0.0 or final_actives:
-            print(
-                f"[smoke72:{name}] LEFTOVERS: position={final_size} "
-                f"actives={len(final_actives)}"
-            )
-            passed = False
-        print(f"[smoke72:{name}] result: {'PASS' if passed else 'FAIL'}")
-
-        append_experiment_log(
+        exchange_orders = [
             {
-                "trial_id": _next_trial_id(DEFAULT_EXPERIMENT_LOG),
-                "timestamp_utc": pd.Timestamp.now(tz="UTC").isoformat(),
-                "split": f"live_testnet_smoke_72_{name}",
-                "holdout_access_count": 0,
-                "note": "Live Testnet broker smoke (scripted mid, min lot size); "
-                "market-behaviour evidence is todo 7.6, not 7.2",
-                "params": {
-                    "scenario": name,
-                    "symbol": spec.symbol,
-                    "market_id": spec.market_id,
-                    "entry_price": entry,
-                    "size_base": intent.size_base,
-                    "mid_anchor": mid,
-                    "chaser": {
-                        "max_slippage_pct": live_config.chaser.max_slippage_pct,
-                        "max_replace_count": live_config.chaser.max_replace_count,
-                        "replace_delay_s": live_config.chaser.replace_delay_s,
-                        "timeout_minutes": live_config.chaser.timeout_minutes,
-                    },
-                },
-                "diagnostics": {
-                    "outcome": outcome,
-                    "checks": [
-                        {"name": n, "passed": ok, "detail": d} for n, ok, d in checks
-                    ],
-                    "broker_stats": dict(broker.stats),
-                    "signer_calls": recording.calls,
-                    "exchange_orders": exchange_orders,
-                    "final_position": final_size,
-                    "final_actives": len(final_actives),
-                },
+                "order_index": int(o.order_index),
+                "client_order_index": int(o.client_order_index),
+                "type": str(o.type),
+                "time_in_force": str(o.time_in_force),
+                "status": str(o.status),
             }
+            for o in (orders_resp.orders or [])
+        ]
+
+    if name == "replace":
+        checks = check_replace(
+            recording.calls,
+            spec=spec,
+            entry_price=entry,
+            slippage_pct=live_config.chaser.max_slippage_pct,
+            replaces=broker.stats["replaces"],
+            exhausted=outcome == "exhausted",
         )
-        return 0 if passed else 1
+    else:
+        checks = check_timeout(
+            recording.calls,
+            spec=spec,
+            timeout_ms=int(live_config.chaser.timeout_minutes * 60_000),
+            timed_out=outcome == "timed_out",
+        )
+
+    print(f"[smoke72:{name}] --- evidence ({len(recording.calls)} signer calls) ---")
+    all_passed = _print_checks(checks)
+    for order in exchange_orders:
+        print(f"[smoke72:{name}] exchange order: {order}")
+
+    passed = all_passed and final_size == 0.0 and not final_actives
+    if final_size != 0.0 or final_actives:
+        print(
+            f"[smoke72:{name}] LEFTOVERS: position={final_size} "
+            f"actives={len(final_actives)}"
+        )
+        passed = False
+    print(f"[smoke72:{name}] result: {'PASS' if passed else 'FAIL'}")
+
+    append_experiment_log(
+        {
+            "trial_id": _next_trial_id(DEFAULT_EXPERIMENT_LOG),
+            "timestamp_utc": pd.Timestamp.now(tz="UTC").isoformat(),
+            "split": f"live_testnet_smoke_72_{name}",
+            "holdout_access_count": 0,
+            "note": "Live Testnet broker smoke (scripted mid, min lot size); "
+            "market-behaviour evidence is todo 7.6, not 7.2",
+            "params": {
+                "scenario": name,
+                "symbol": spec.symbol,
+                "market_id": spec.market_id,
+                "entry_price": entry,
+                "size_base": intent.size_base,
+                "mid_anchor": mid,
+                "chaser": {
+                    "max_slippage_pct": live_config.chaser.max_slippage_pct,
+                    "max_replace_count": live_config.chaser.max_replace_count,
+                    "replace_delay_s": live_config.chaser.replace_delay_s,
+                    "timeout_minutes": live_config.chaser.timeout_minutes,
+                },
+            },
+            "diagnostics": {
+                "outcome": outcome,
+                "checks": [
+                    {"name": n, "passed": ok, "detail": d} for n, ok, d in checks
+                ],
+                "broker_stats": dict(broker.stats),
+                "signer_calls": recording.calls,
+                "exchange_orders": exchange_orders,
+                "final_position": final_size,
+                "final_actives": len(final_actives),
+            },
+        }
+    )
+    return 0 if passed else 1
 
 
 async def sweep() -> int:
