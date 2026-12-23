@@ -546,7 +546,6 @@ async def sweep() -> int:
 
     from algo_trade_btc.execution.margin_guard import load_margin_settings
     from algo_trade_btc.execution.market_specs import fetch_market_spec
-    from algo_trade_btc.live.rate_limit import SlidingWindowRateLimiter
     from algo_trade_btc.live.signer import build_testnet_signer
 
     settings = load_margin_settings()

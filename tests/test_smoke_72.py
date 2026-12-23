@@ -2,7 +2,6 @@
 
 import asyncio
 from decimal import Decimal
-from types import SimpleNamespace
 
 from algo_trade_btc.execution.market_specs import MarketSpec
 from algo_trade_btc.live import smoke_72
