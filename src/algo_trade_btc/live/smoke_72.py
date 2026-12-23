@@ -415,7 +415,9 @@ async def _run_scenario_inner(
     from algo_trade_btc.live.testnet_broker import ChaserExhausted, ChaserTimeout
 
     mid = await _anchor_mid(order_api, spec.market_id)
-    size, actives = await _read_snapshot(account_api, order_api, _auth_token(recording), settings, spec)
+    size, actives = await _read_snapshot(
+        account_api, order_api, _auth_token(recording), settings, spec
+    )
     if size != 0.0 or actives:
         print(
             f"[smoke72:{name}] account not flat (position={size}, "
@@ -595,7 +597,9 @@ async def sweep() -> int:
             position_size, actives = await _read_snapshot(
                 account_api, order_api, _auth_token(recording), settings, spec
             )
-            cancelled = await _cancel_market_actives(recording, order_api, _auth_token(recording), settings, spec)
+            cancelled = await _cancel_market_actives(
+                recording, order_api, _auth_token(recording), settings, spec
+            )
             if position_size != 0.0:
                 await flatten_if_position(recording, spec, position_size, mid * 0.9)
                 await asyncio.sleep(2.0)
