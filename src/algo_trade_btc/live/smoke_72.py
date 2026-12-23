@@ -401,7 +401,6 @@ async def _run_scenario_inner(
     signer: Any,
 ) -> int:
     recording = RecordingSigner(signer)
-    token = _auth_token(recording)
 
     import asyncio
 
@@ -416,7 +415,7 @@ async def _run_scenario_inner(
     from algo_trade_btc.live.testnet_broker import ChaserExhausted, ChaserTimeout
 
     mid = await _anchor_mid(order_api, spec.market_id)
-    size, actives = await _read_snapshot(account_api, order_api, token, settings, spec)
+    size, actives = await _read_snapshot(account_api, order_api, _auth_token(recording), settings, spec)
     if size != 0.0 or actives:
         print(
             f"[smoke72:{name}] account not flat (position={size}, "
@@ -472,7 +471,7 @@ async def _run_scenario_inner(
     )
 
     # Safety net: close any accidental fill, cancel anything still open.
-    position_size, _ = await _read_snapshot(account_api, order_api, token, settings, spec)
+    position_size, _ = await _read_snapshot(account_api, order_api, _auth_token(recording), settings, spec)
     if position_size > 0:
         print(f"[smoke72:{name}] entry FILLed ({position_size} BTC); flattening")
         await flatten_if_position(recording, spec, position_size, entry * 0.95)
@@ -481,7 +480,7 @@ async def _run_scenario_inner(
         recording, order_api, _auth_token(recording), settings, spec
     )
     final_size, final_actives = await _read_snapshot(
-        account_api, order_api, token, settings, spec
+        account_api, order_api, _auth_token(recording), settings, spec
     )
 
     client_ids = [c["client_order_index"] for c in _entry_creates(recording.calls)]
@@ -591,18 +590,17 @@ async def sweep() -> int:
         signer = build_testnet_signer(settings)
         try:
             recording = RecordingSigner(signer)
-            token = _auth_token(recording)
 
             mid = await _anchor_mid(order_api, spec.market_id)
             position_size, actives = await _read_snapshot(
-                account_api, order_api, token, settings, spec
+                account_api, order_api, _auth_token(recording), settings, spec
             )
-            cancelled = await _cancel_market_actives(recording, order_api, token, settings, spec)
+            cancelled = await _cancel_market_actives(recording, order_api, _auth_token(recording), settings, spec)
             if position_size != 0.0:
                 await flatten_if_position(recording, spec, position_size, mid * 0.9)
                 await asyncio.sleep(2.0)
             final_size, final_actives = await _read_snapshot(
-                account_api, order_api, token, settings, spec
+                account_api, order_api, _auth_token(recording), settings, spec
             )
             print(
                 f"[smoke72:sweep] cancelled={cancelled} flattened={position_size != 0.0} "
