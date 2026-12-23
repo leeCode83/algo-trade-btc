@@ -551,7 +551,6 @@ async def sweep() -> int:
 
     settings = load_margin_settings()
     spec = await fetch_market_spec(base_url=settings.base_url, symbol=settings.symbol)
-    limiter = SlidingWindowRateLimiter(max_requests=45, window_seconds=60.0)
     configuration = lighter.Configuration(host=settings.base_url.rstrip("/"))
     async with lighter.ApiClient(configuration) as api_client:
         order_api = lighter.OrderApi(api_client)
