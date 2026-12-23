@@ -123,19 +123,17 @@ class FakeSigner:
     """Mimics lighter.SignerClient's confirmed create/cancel contract offline.
 
     Mirrored shapes: success -> (tx, RespSendTx-like, None); failure -> (None, None,
-    error_string). RespSendTx carries code/message/tx_hash/... and no order index; the
-    fake response adds an ``order_index`` attribute to exercise the broker's defensive
-    id extraction.
+    error_string). RespSendTx carries code/message/tx_hash only — no order index —
+    exactly like the real SDK, so the broker must resolve ids via resolve_order_index_fn.
     """
 
     def __init__(self, *, cancel_error: str | None = None) -> None:
         self.create_calls: list[dict] = []
         self.cancel_calls: list[int] = []
-        self._next_exchange_index = 4242
         self._cancel_error = cancel_error
 
-    def _fake_response(self, order_index: int | None) -> SimpleNamespace:
-        resp = SimpleNamespace(
+    def _fake_response(self) -> SimpleNamespace:
+        return SimpleNamespace(
             code=200,
             message=None,
             tx_hash="0xfake",
@@ -143,24 +141,19 @@ class FakeSigner:
             volume_quota_remaining=45,
             additional_properties={},
         )
-        if order_index is not None:
-            resp.order_index = order_index
-        return resp
 
     async def create_order(self, **kwargs):
         self.create_calls.append(dict(kwargs))
-        assigned = self._next_exchange_index
-        self._next_exchange_index += 1
         tx = SimpleNamespace(
             order_book_index=kwargs.get("market_index"), price=kwargs.get("price")
         )
-        return tx, self._fake_response(assigned), None
+        return tx, self._fake_response(), None
 
     async def cancel_order(self, market_index=None, order_index=None, **kwargs):
         self.cancel_calls.append(order_index)
         if self._cancel_error is not None:
             return None, None, self._cancel_error
-        return SimpleNamespace(), self._fake_response(None), None
+        return SimpleNamespace(), self._fake_response(), None
 
 
 def signer_call_count(fake: FakeSigner) -> int:
@@ -175,11 +168,19 @@ def make_broker(
     sleep_fn=None,
     status_fn=None,
     mid_fn=None,
+    resolve_fn=None,
     chaser_overrides: dict | None = None,
 ):
     signer = signer if signer is not None else FakeSigner()
     recorder = recorder if recorder is not None else Recorder()
     limiter = limiter if limiter is not None else CountingLimiter()
+    if resolve_fn is None:
+        counter = {"n": 4241}
+
+        async def resolve_fn(client_order_index):
+            counter["n"] += 1
+            return counter["n"]
+
     chaser_kwargs = {"timeout_minutes": 30.0}
     chaser_kwargs.update(chaser_overrides or {})
     config = LiveConfig(chaser=ChaserConfig(**chaser_kwargs))
@@ -192,6 +193,7 @@ def make_broker(
         sleep_fn=sleep_fn if sleep_fn is not None else recorder.sleep,
         order_status_fn=status_fn,
         mid_price_fn=mid_fn,
+        resolve_order_index_fn=resolve_fn,
     )
     return broker, signer, limiter, recorder
 
@@ -261,6 +263,21 @@ def test_immediate_fill_returns_order_index_without_replaces():
     assert limiter.acquires == signer_call_count(fake) == 1
 
 
+def test_placed_order_id_comes_from_injected_resolver_not_the_send_response():
+    async def filled(order_index):
+        return "filled"
+
+    async def resolve_fn(client_order_index):
+        return 777  # nothing like the sequential fake default
+
+    broker, fake, limiter, _ = make_broker(status_fn=filled, resolve_fn=resolve_fn)
+
+    order_index = asyncio.run(broker.submit_entry_chase(make_intent("LONG")))
+
+    assert order_index == 777  # the exchange id the resolver reports, not client id
+    assert limiter.acquires == signer_call_count(fake) == 1
+
+
 def test_drift_triggers_single_bounded_replace_then_fill():
     polls = {"n": 0}
 
@@ -321,9 +338,13 @@ def test_timeout_cancels_cleanly_and_raises_chaser_timeout():
     async def mid_fn():
         return ENTRY  # no drift: only the wall clock can end this chase
 
+    async def resolve_fn(client_order_index):
+        return 777  # id differs from client id: cancels must target the resolved id
+
     broker, fake, limiter, recorder = make_broker(
         status_fn=always_open,
         mid_fn=mid_fn,
+        resolve_fn=resolve_fn,
         chaser_overrides={"timeout_minutes": 0.05},  # 3000 ms
     )
 
@@ -331,7 +352,7 @@ def test_timeout_cancels_cleanly_and_raises_chaser_timeout():
         asyncio.run(broker.submit_entry_chase(make_intent("LONG")))
 
     assert broker.stats["replaces"] == 0
-    assert fake.cancel_calls == [4242]  # clean cancel of the single live order
+    assert fake.cancel_calls == [777]  # clean cancel of the resolved exchange order id
     assert recorder.now_ms >= 0.05 * 60_000
     assert limiter.acquires == signer_call_count(fake) == 2
 
@@ -427,27 +448,43 @@ def test_cancel_order_propagates_exchange_error_as_runtime_error():
     assert limiter.acquires == signer_call_count(fake) == 1
 
 
-def test_default_status_and_mid_injectables_raise_not_implemented():
-    broker, fake, limiter, recorder = make_broker()  # nothing wired
+def test_default_status_mid_and_resolver_injectables_raise_not_implemented():
+    recorder = Recorder()
 
-    with pytest.raises(NotImplementedError, match="order_status_fn"):
-        asyncio.run(broker.submit_entry_chase(make_intent("LONG")))
-    assert limiter.acquires == 1  # the entry itself still went through the limiter
+    def raw_broker(**overrides):
+        kwargs = dict(
+            signer=FakeSigner(),
+            market_spec=make_spec(),
+            rate_limiter=CountingLimiter(),
+            config=LiveConfig(),
+            now_fn=recorder.now,
+            sleep_fn=recorder.sleep,
+        )
+        kwargs.update(overrides)
+        return TestnetBroker(**kwargs)
+
+    with pytest.raises(NotImplementedError, match="resolve_order_index_fn"):
+        asyncio.run(raw_broker().submit_entry_chase(make_intent("LONG")))
 
     async def open_forever(order_index):
         return "open"
 
-    broker2 = TestnetBroker(
-        signer=fake,
-        market_spec=make_spec(),
-        rate_limiter=CountingLimiter(),
-        config=LiveConfig(),
-        now_fn=recorder.now,
-        sleep_fn=recorder.sleep,
-        order_status_fn=open_forever,
-    )
+    async def resolve_fn(client_order_index):
+        return 4242
+
+    with pytest.raises(NotImplementedError, match="order_status_fn"):
+        asyncio.run(
+            raw_broker(resolve_order_index_fn=resolve_fn).submit_entry_chase(
+                make_intent("LONG")
+            )
+        )
+
     with pytest.raises(NotImplementedError, match="mid_price_fn"):
-        asyncio.run(broker2.submit_entry_chase(make_intent("LONG")))
+        asyncio.run(
+            raw_broker(
+                resolve_order_index_fn=resolve_fn, order_status_fn=open_forever
+            ).submit_entry_chase(make_intent("LONG"))
+        )
 
 
 def test_constructor_rejects_signer_without_cancel_order():

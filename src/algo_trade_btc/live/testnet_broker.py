@@ -67,6 +67,14 @@ async def _unwired_mid_price() -> float:
     )
 
 
+async def _unwired_resolve_order_index(client_order_index: int) -> int:
+    raise NotImplementedError(
+        "resolve_order_index_fn is not wired: inject an async "
+        "callable(client_order_index) -> int that resolves the exchange order_index "
+        "(e.g. AccountOrderTracker.order_index); the send response carries no id."
+    )
+
+
 def _error_from_response(response: Any) -> str | None:
     """Extract the SDK error string from a ``(tx, resp, err)`` tuple, else ``None``."""
     if isinstance(response, tuple) and len(response) == 3:
@@ -74,34 +82,6 @@ def _error_from_response(response: Any) -> str | None:
         if isinstance(error, str) and error:
             return error
     return None
-
-
-def _extract_order_index(response: Any, client_order_index: int) -> int:
-    """Defensively pull the exchange order id out of the create_order response tuple.
-
-    Confirmed SDK shapes: success returns ``(CreateOrder, RespSendTx, None)`` where
-    ``CreateOrder`` (lighter/transactions/create_order.py) carries only signed tx fields
-    (account/order book/amount/price/...) and ``RespSendTx``
-    (lighter/models/resp_send_tx.py) carries code/message/tx_hash/... Neither names an
-    order index, so any such field is picked up defensively via getattr chains and,
-    failing that, Lighter's signed ``client_order_index`` (which the exchange uses as
-    the order index) is returned.
-    """
-    items = list(response) if isinstance(response, tuple) else [response]
-    for item in items:
-        if item is None or isinstance(item, str):
-            continue
-        for attr in ("order_index", "orderIndex", "index"):
-            value = getattr(item, attr, None)
-            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-                return value
-        props = getattr(item, "additional_properties", None)
-        if isinstance(props, dict):
-            for key in ("order_index", "orderIndex", "OrderIndex"):
-                value = props.get(key)
-                if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-                    return value
-    return client_order_index
 
 
 class TestnetBroker:
@@ -127,6 +107,7 @@ class TestnetBroker:
         sleep_fn: Callable[[float], Awaitable[None]] | None = None,
         order_status_fn: Callable[[int], Awaitable[str]] | None = None,
         mid_price_fn: Callable[[], Awaitable[float]] | None = None,
+        resolve_order_index_fn: Callable[[int], Awaitable[int]] | None = None,
     ) -> None:
         for method_name in ("create_order", "cancel_order"):
             if not callable(getattr(signer, method_name, None)):
@@ -158,6 +139,9 @@ class TestnetBroker:
         self._sleep_fn = sleep_fn or _default_sleep
         self._order_status_fn = order_status_fn or _unwired_order_status
         self._mid_price_fn = mid_price_fn or _unwired_mid_price
+        self._resolve_order_index_fn = (
+            resolve_order_index_fn or _unwired_resolve_order_index
+        )
         self._client_order_index = 0
         # Counters for tests and engine observability (todo 7.2-7.3).
         self.stats: dict[str, int] = {
@@ -215,7 +199,9 @@ class TestnetBroker:
                 f"market_id={self._spec.market_id}): {error}"
             )
         self.stats["orders_placed"] += 1
-        return _extract_order_index(response, client_order_index)
+        # The send response carries no exchange order id; resolve it from the
+        # signed client_order_index so cancels/status target the right order (7.2).
+        return await self._resolve_order_index_fn(client_order_index)
 
     # ------------------------------------------------------------------ todo 7.2
 
