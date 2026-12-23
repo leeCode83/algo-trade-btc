@@ -1,14 +1,138 @@
 """Offline unit tests for the live session runner glue (todo 7.6)."""
 
+import asyncio
+from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from algo_trade_btc.execution.margin_guard import MarginSettings
+from algo_trade_btc.execution.market_specs import MarketSpec
+from algo_trade_btc.live import signer as signer_module
+from algo_trade_btc.live.config import LiveConfig
+from algo_trade_btc.live.rate_limit import SlidingWindowRateLimiter
 from algo_trade_btc.live.runner import (
     _period_ms,
+    build_testnet_broker,
     load_seed_datasets,
     resolve_execution_mode,
 )
+from algo_trade_btc.live.types import OrderIntent
+
+
+class FakeSignerClient:
+    """Signer-shaped double: send responses carry no order id, like the real SDK."""
+
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+    async def create_order(self, **kwargs):
+        return SimpleNamespace(), SimpleNamespace(code=200, tx_hash="0x1"), None
+
+    async def cancel_order(self, **kwargs):
+        return SimpleNamespace(), SimpleNamespace(code=200, tx_hash="0x2"), None
+
+    def create_auth_token_with_expiry(self, **kwargs):
+        return "auth-token"
+
+
+class FlipFlopOrderApi:
+    """OrderApi double: resolves the requested client id, then flips to filled."""
+
+    def __init__(self) -> None:
+        self.exchange_order_index = 9001
+        self.status_polls = 0
+
+    async def account_orders(self, **kwargs):
+        client_order_index = int(str(kwargs["client_order_indexes"]).split(",")[0])
+        order = SimpleNamespace(
+            order_index=self.exchange_order_index,
+            client_order_index=client_order_index,
+            status="open",
+        )
+        return SimpleNamespace(orders=[order])
+
+    async def account_active_orders(self, **kwargs):
+        self.status_polls += 1
+        if self.status_polls == 1:
+            return SimpleNamespace(
+                orders=[
+                    SimpleNamespace(order_index=self.exchange_order_index, status="open")
+                ]
+            )
+        return SimpleNamespace(orders=[])
+
+    async def account_inactive_orders(self, **kwargs):
+        return SimpleNamespace(
+            orders=[
+                SimpleNamespace(order_index=self.exchange_order_index, status="filled")
+            ]
+        )
+
+
+def _spec() -> MarketSpec:
+    return MarketSpec(
+        symbol="BTC-PERP",
+        market_id=4,
+        price_decimals=1,
+        size_decimals=3,
+        price_step=Decimal("0.1"),
+        amount_step=Decimal("0.001"),
+        min_base_amount=Decimal("0.001"),
+        min_quote_amount=Decimal("10"),
+        market_type="perp",
+        status="active",
+    )
+
+
+def test_build_testnet_broker_chase_fills_with_exchange_order_id(monkeypatch):
+    monkeypatch.setattr(
+        signer_module, "lighter", SimpleNamespace(SignerClient=FakeSignerClient)
+    )
+    settings = MarginSettings(
+        base_url="https://testnet.zklighter.elliot.ai",
+        account_index=42,
+        api_key_index=3,
+        api_private_key="secret",
+        symbol="BTC",
+        margin_mode=1,
+        leverage=5,
+    )
+    entry_price = 100_000.0
+    intent = OrderIntent(
+        side="LONG",
+        entry_price=entry_price,
+        stop_loss=99_000.0,
+        take_profit=101_000.0,
+        breakeven_trigger_price=entry_price,
+        r_distance=1_000.0,
+        max_hold_minutes=30,
+        size_base=0.002,
+        leverage=3,
+        created_at_ms=1_000_000,
+    )
+
+    async def mid_price_fn():
+        return entry_price  # no drift: the first fill poll ends the chase
+
+    async def instant_sleep(seconds: float) -> None:
+        pass
+
+    broker = build_testnet_broker(
+        settings=settings,
+        market_spec=_spec(),
+        live_config=LiveConfig(),
+        rate_limiter=SlidingWindowRateLimiter(max_requests=45, window_seconds=60.0),
+        order_api=FlipFlopOrderApi(),
+        mid_price_fn=mid_price_fn,
+        now_fn=lambda: 1_000_000,
+        sleep_fn=instant_sleep,
+    )
+
+    order_index = asyncio.run(broker.submit_entry_chase(intent))
+
+    assert order_index == 9001  # resolved from the exchange, not the send response
 
 
 def test_resolve_execution_mode_maps_safely():

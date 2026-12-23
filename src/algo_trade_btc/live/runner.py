@@ -15,7 +15,9 @@ import asyncio
 import os
 import sys
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 import lighter
 import pandas as pd
@@ -26,14 +28,22 @@ from algo_trade_btc.backtest.sample_check import (
     _next_trial_id,
     append_experiment_log,
 )
-from algo_trade_btc.execution.market_specs import MarketSpec, fetch_market_spec, load_startup_config
-from algo_trade_btc.live.config import load_live_config, resolve_ws_url
+from algo_trade_btc.execution.margin_guard import MarginSettings
+from algo_trade_btc.execution.market_specs import (
+    MarketSpec,
+    fetch_market_spec,
+    load_startup_config,
+)
+from algo_trade_btc.live.config import LiveConfig, load_live_config, resolve_ws_url
 from algo_trade_btc.live.context import LiveContextBuilder, load_router_params
 from algo_trade_btc.live.engine import LiveEngine
+from algo_trade_btc.live.order_tracker import AccountOrderTracker
 from algo_trade_btc.live.paper_broker import PaperBroker
 from algo_trade_btc.live.rate_limit import SlidingWindowRateLimiter
+from algo_trade_btc.live.signer import build_testnet_signer
 from algo_trade_btc.live.state_store import StateStore
 from algo_trade_btc.live.telegram import build_notifier_from_env
+from algo_trade_btc.live.testnet_broker import TestnetBroker
 from algo_trade_btc.live.ws_client import (
     CandleClosed,
     LighterStreamClient,
@@ -156,35 +166,40 @@ def _period_ms(resolution: str) -> int:
     return periods_ms[resolution]
 
 
-def make_account_order_status_fn(base_url: str, account_index: int):
-    """Build a reconcile callback polling the account for order status (todo 7.2)."""
-    from algo_trade_btc.live.testnet_broker import STATUS_CANCELLED, STATUS_FILLED, STATUS_OPEN
+def build_testnet_broker(
+    *,
+    settings: MarginSettings,
+    market_spec: MarketSpec,
+    live_config: LiveConfig,
+    rate_limiter: SlidingWindowRateLimiter,
+    order_api: Any,
+    mid_price_fn: Callable[[], Awaitable[float]],
+    now_fn: Callable[[], int] | None = None,
+    sleep_fn: Callable[[float], Awaitable[None]] | None = None,
+) -> TestnetBroker:
+    """Assemble the Testnet broker: signer + exchange order tracker + chaser (7.2).
 
-    valid = {STATUS_OPEN, STATUS_FILLED, STATUS_CANCELLED}
-
-    async def order_status_fn(order_index: int) -> str:
-        configuration = lighter.Configuration(host=base_url.rstrip("/"))
-        async with lighter.ApiClient(configuration) as api_client:
-            account_api = lighter.AccountApi(api_client)
-            details = await account_api.account(by="index", value=account_index)
-        for order in _iter_account_orders(details):
-            if int(getattr(order, "index", getattr(order, "order_index", -1))) == order_index:
-                status = str(getattr(order, "status", "")).lower()
-                if status in valid:
-                    return status
-        return "open"
-
-    return order_status_fn
-
-
-def _iter_account_orders(details):
-    accounts = getattr(details, "accounts", None) or []
-    for account in accounts:
-        for attr in ("orders", "active_orders", "open_orders"):
-            orders = getattr(account, attr, None)
-            if orders:
-                return orders
-    return []
+    The caller owns the ``order_api``/ApiClient lifetime; the tracker only borrows it.
+    """
+    signer = build_testnet_signer(settings)
+    tracker = AccountOrderTracker(
+        order_api=order_api,
+        auth_token_fn=signer.create_auth_token_with_expiry,
+        account_index=settings.account_index,
+        rate_limiter=rate_limiter,
+        sleep_fn=sleep_fn,
+    )
+    return TestnetBroker(
+        signer=signer,
+        market_spec=market_spec,
+        rate_limiter=rate_limiter,
+        config=live_config,
+        now_fn=now_fn,
+        sleep_fn=sleep_fn,
+        order_status_fn=tracker.status,
+        mid_price_fn=mid_price_fn,
+        resolve_order_index_fn=tracker.order_index,
+    )
 
 
 async def run_session() -> int:
@@ -260,11 +275,12 @@ async def run_session() -> int:
 
     store = StateStore(live_config.state_db_path)
     if mode != "paper":
-        # TESTNET orders require the injected SignerClient wiring that ships with the
-        # 7.6 testnet rollout; DRY_RUN paper trading is the supported mode right now.
+        # The 7.2 wiring exists (build_testnet_broker), but the engine's testnet
+        # path (position/fill handling) is not complete; refusing avoids a session
+        # that dies on its first candle. Enabling it is todo Kelompok 7 follow-up.
         raise RuntimeError(
-            "TESTNET sessions are not wired yet: build a SignerClient from .env "
-            "credentials and inject it into TestnetBroker before enabling this mode"
+            "TESTNET sessions stay disabled: the engine testnet path (fills, "
+            "guardrails, recovery) is not wired yet; use DRY_RUN for now"
         )
     broker = PaperBroker(initial_equity_usdc=live_config.paper_initial_equity_usdc)
 
