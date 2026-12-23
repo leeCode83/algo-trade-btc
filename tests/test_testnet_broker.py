@@ -263,6 +263,46 @@ def test_immediate_fill_returns_order_index_without_replaces():
     assert limiter.acquires == signer_call_count(fake) == 1
 
 
+def test_status_poll_error_cancels_the_live_order_then_reraises():
+    polls = {"n": 0}
+
+    async def status_fn(order_index):
+        polls["n"] += 1
+        if polls["n"] == 1:
+            return "open"
+        raise RuntimeError("REST explode during reconcile")
+
+    async def mid_fn():
+        return ENTRY
+
+    broker, fake, limiter, _ = make_broker(status_fn=status_fn, mid_fn=mid_fn)
+
+    with pytest.raises(RuntimeError, match="REST explode"):
+        asyncio.run(broker.submit_entry_chase(make_intent("LONG")))
+
+    assert fake.cancel_calls == [4242]  # no order left hanging without a watcher
+    assert limiter.acquires == signer_call_count(fake) == 2
+
+
+def test_mid_price_error_cancels_the_live_order_then_reraises():
+    polls = {"n": 0}
+
+    async def status_fn(order_index):
+        polls["n"] += 1
+        return "open"
+
+    async def mid_fn():
+        raise RuntimeError("stream mid unavailable")
+
+    broker, fake, limiter, _ = make_broker(status_fn=status_fn, mid_fn=mid_fn)
+
+    with pytest.raises(RuntimeError, match="stream mid unavailable"):
+        asyncio.run(broker.submit_entry_chase(make_intent("LONG")))
+
+    assert fake.cancel_calls == [4242]
+    assert limiter.acquires == signer_call_count(fake) == 2
+
+
 def test_client_order_indexes_seed_from_wall_clock_and_survive_restart():
     async def filled(order_index):
         return "filled"

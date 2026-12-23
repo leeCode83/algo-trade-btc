@@ -248,15 +248,21 @@ class TestnetBroker:
             # replace_delay_s >= 5s between checks (enforced by ChaserConfig).
             await self._sleep_fn(self._chaser.replace_delay_s)
             # Reconcile FIRST, never blind-replace: fresh status AND mid in one pass.
-            status = await self._order_status_fn(live_index)
-            if status == STATUS_FILLED:
-                return live_index
+            try:
+                status = await self._order_status_fn(live_index)
+                if status == STATUS_FILLED:
+                    return live_index
+                mid = await self._mid_price_fn()
+            except Exception:
+                # A reconcile that cannot answer leaves the order unwatched; cancel
+                # it so no fill can appear outside the bounded chase.
+                await self.cancel_order(live_index)
+                raise
             if status == STATUS_CANCELLED:
                 raise RuntimeError(
                     f"entry order {live_index} was externally cancelled mid-chase "
                     "(unexpected during a bounded chase)"
                 )
-            mid = await self._mid_price_fn()
             if mid <= 0:
                 raise RuntimeError(f"mid_price_fn returned a non-positive mid price: {mid}")
 
