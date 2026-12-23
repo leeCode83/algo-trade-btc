@@ -124,6 +124,23 @@ class TestProcessFrame:
         assert stats.current_funding_rate == pytest.approx(0.00008)
         assert stats.timestamp_ms == 1786372092759
 
+    def test_latest_mid_price_defaults_to_zero_before_any_stats(self):
+        assert asyncio.run(self._client().latest_mid_price()) == 0.0
+
+    def test_latest_mid_price_keeps_newest_market_stats(self):
+        frame = {
+            "type": "update/market_stats",
+            "channel": "market_stats:8",
+            "market_stats": {"market_id": 8, "mid_price": "104000.5"},
+            "timestamp": 1786372092759,
+        }
+        client = self._client()
+        client.process_frame(frame)
+        client.process_frame({**frame, "timestamp": 1786372093000,
+                              "market_stats": {"market_id": 8, "mid_price": "104001.0"}})
+
+        assert asyncio.run(client.latest_mid_price()) == pytest.approx(104001.0)
+
     def test_candle_update_flows_through_assembler(self):
         client = self._client()
         client.process_frame({"type": "connected"})

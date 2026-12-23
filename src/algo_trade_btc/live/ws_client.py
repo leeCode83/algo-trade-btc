@@ -211,6 +211,7 @@ class LighterStreamClient:
         self.config = config or load_live_config()
         self.candle_resolutions = candle_resolutions
         self.assembler = CandleAssembler()
+        self._latest_stats: MarketStats | None = None
         self._stop_event = asyncio.Event()
         self._conn: Any = None
         self.stats: dict[str, int] = {
@@ -248,13 +249,26 @@ class LighterStreamClient:
             stats = msg.get("market_stats")
             if isinstance(stats, dict) and stats:
                 envelope_ts = int(msg.get("timestamp", 0) or 0)
-                return [], [MarketStatsUpdate(stats=_parse_market_stats(stats, envelope_ts))]
+                parsed = _parse_market_stats(stats, envelope_ts)
+                # Keep the newest stats on the WS task itself: the chaser polls mid
+                # while the runner loop is blocked inside submit_entry_chase (7.2).
+                self._latest_stats = parsed
+                return [], [MarketStatsUpdate(stats=parsed)]
             return [], []
         if "error" in msg:
             raise RuntimeError(f"stream error message: {msg.get('error')}")
         self.stats["unhandled"] += 1
         logger.warning("Unhandled stream message type=%r", mtype)
         return [], []
+
+    async def latest_mid_price(self) -> float:
+        """Newest mid price from the market_stats stream; 0.0 until one arrives.
+
+        The 0.0 default deliberately trips the broker's non-positive-mid guard so an
+        unwired stream fails loudly instead of silently approving a chase.
+        """
+        stats = self._latest_stats
+        return 0.0 if stats is None else stats.mid_price
 
     async def stop(self) -> None:
         self._stop_event.set()
